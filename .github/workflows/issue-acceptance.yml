@@ -1,0 +1,250 @@
+name: Issue Acceptance Review
+
+on:
+  issues:
+    types: [opened, edited, reopened]
+  issue_comment:
+    types: [created, edited]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: Issue number to review
+        required: true
+        type: string
+      review_nonce:
+        description: Optional nonce to force re-review of an unchanged snapshot
+        required: false
+        default: ""
+        type: string
+
+cache-mode: none
+
+permissions: {}
+
+concurrency:
+  group: issue-acceptance-${{ github.event.issue.number || inputs.issue_number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  collect:
+    if: >-
+      vars.ISSUE_ACCEPTANCE_ENABLED != 'false' &&
+      (github.event_name != 'issue_comment' || !github.event.issue.pull_request)
+    runs-on: ubuntu-latest
+    cache-mode: none
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      should_continue: ${{ steps.run_collect.outputs.should_continue }}
+      should_run_tests: ${{ steps.run_collect.outputs.should_run_tests }}
+      should_run_review: ${{ steps.run_collect.outputs.should_run_review }}
+      head_sha: ${{ steps.run_collect.outputs.head_sha }}
+      review_key: ${{ steps.run_collect.outputs.review_key }}
+    steps:
+      - name: Checkout trusted pipeline scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python 3.12 (cache disabled)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML for trusted parser
+        env:
+          PIP_NO_CACHE_DIR: "1"
+        run: python -m pip install --no-cache-dir "PyYAML>=6,<7"
+
+      - name: Collect immutable Issue packet
+        id: run_collect
+        env:
+          PYTHONPATH: .github/scripts
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m issue_acceptance.cli collect --config .github/issue-acceptance-config.json --output collect-packet.json
+
+      - name: Upload collect packet
+        if: steps.run_collect.outputs.should_continue == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: collect-packet
+          path: collect-packet.json
+          retention-days: 1
+
+  test:
+    needs: collect
+    if: needs.collect.outputs.should_run_tests == 'true'
+    runs-on: ubuntu-latest
+    cache-mode: none
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted pipeline scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: _trusted
+          persist-credentials: false
+
+      - name: Checkout exact candidate commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.collect.outputs.head_sha }}
+          path: _candidate
+          persist-credentials: false
+
+      - name: Set up Python 3.12 (cache disabled)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies without cache
+        env:
+          PIP_NO_CACHE_DIR: "1"
+        run: python -m pip install --no-cache-dir "pytest>=8,<10" "PyYAML>=6,<7"
+
+      - name: Download collect packet
+        uses: actions/download-artifact@v4
+        with:
+          name: collect-packet
+          path: _artifacts
+
+      - name: Run Issue-authorized tests in isolated environment
+        env:
+          PYTHONPATH: _trusted/.github/scripts
+          PIP_NO_CACHE_DIR: "1"
+        run: >-
+          python -m issue_acceptance.cli run-tests
+          --config _trusted/.github/issue-acceptance-config.json
+          --packet _artifacts/collect-packet.json
+          --candidate-dir _candidate
+          --output test-evidence.json
+
+      - name: Upload test evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-evidence
+          path: test-evidence.json
+          retention-days: 1
+
+  review:
+    needs: [collect, test]
+    if: >-
+      always() &&
+      needs.collect.result == 'success' &&
+      needs.collect.outputs.should_run_review == 'true' &&
+      (needs.test.result == 'success' || needs.test.result == 'skipped')
+    runs-on: ubuntu-latest
+    cache-mode: none
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted pipeline scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python 3.12 (cache disabled)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML for trusted adapter
+        env:
+          PIP_NO_CACHE_DIR: "1"
+        run: python -m pip install --no-cache-dir "PyYAML>=6,<7"
+
+      - name: Download collect packet
+        uses: actions/download-artifact@v4
+        with:
+          name: collect-packet
+          path: _artifacts
+
+      - name: Download test evidence if executed
+        if: needs.test.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: test-evidence
+          path: _artifacts
+
+      - name: Run DeepSeek acceptance review within budget
+        env:
+          PYTHONPATH: .github/scripts
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: >-
+          python -m issue_acceptance.cli review
+          --config .github/issue-acceptance-config.json
+          --packet _artifacts/collect-packet.json
+          --evidence _artifacts/test-evidence.json
+          --ledger .github/.local-budget-ledger.json
+          --output review-result.json
+
+      - name: Upload review result
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-result
+          path: review-result.json
+          retention-days: 1
+
+  publish:
+    needs: [collect, test, review]
+    if: >-
+      always() &&
+      needs.collect.result == 'success' &&
+      needs.collect.outputs.should_continue == 'true'
+    runs-on: ubuntu-latest
+    cache-mode: none
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout trusted pipeline scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python 3.12 (cache disabled)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML for deterministic publisher
+        env:
+          PIP_NO_CACHE_DIR: "1"
+        run: python -m pip install --no-cache-dir "PyYAML>=6,<7"
+
+      - name: Download collect packet
+        uses: actions/download-artifact@v4
+        with:
+          name: collect-packet
+          path: _artifacts
+
+      - name: Download test evidence if present
+        if: needs.test.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: test-evidence
+          path: _artifacts
+
+      - name: Download review result if present
+        if: needs.review.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: review-result
+          path: _artifacts
+
+      - name: Validate guardrails, check freshness, and publish comment
+        env:
+          PYTHONPATH: .github/scripts
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          python -m issue_acceptance.cli publish
+          --config .github/issue-acceptance-config.json
+          --packet _artifacts/collect-packet.json
+          --evidence _artifacts/test-evidence.json
+          --review _artifacts/review-result.json
