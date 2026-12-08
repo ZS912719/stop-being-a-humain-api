@@ -389,4 +389,16 @@ Each connected harness runs with the **same** `--state` database and a **distinc
 - `packages/local-execution/agent_knowledge_local/`: `ak-local` CLI/MCP server, team onboarding/preflight/inbox (`team.py`), provider CLI adapters (`adapters.py`, `opencode.py`), local mailboxes and scheduler (`mailbox.py`, `scheduler.py`, `automation.py`, `coordinator.py`), scoped executor & receipts (`executor.py`, `receipts.py`, `reconcile.py`), Tk operator GUI (`settings.py`), SQLite/Git knowledge store (`store.py`, `service.py`, `knowledge.py`, `backup.py`, `locking.py`), and legacy helpers (`remote.py`, `host.py`, `legacy.py`).
 - `bin/`: optional Node.js 22+ launcher (`ak-local.cjs`, `runtime.cjs`).
 - `examples/`: starter JSON configs for spaces, tasks, execution requests, and multi-client mailboxes.
-- `docs/`: detailed guides for [local execution](docs/local-execution.md), [team onboarding](docs/team-onboarding.md), [mailboxes](docs/mailboxes.md), [unattended settings](docs/unattended-settings.md), [OpenCode](docs/opencode.md), [revision loop](docs/revision-loop.md), [workflow](docs/workflow.md), [design](docs/design.md), and [two-device discovery](docs/two-device-test.md).
+- `docs/`: detailed guides for [local execution](docs/local-execution.md), [team onboarding](docs/team-onboarding.md), [mailboxes](docs/mailboxes.md), [unattended settings](docs/unattended-settings.md), [OpenCode](docs/opencode.md), [revision loop](docs/revision-loop.md), [workflow](docs/workflow.md), [design](docs/design.md), [two-device discovery](docs/two-device-test.md), and the [automated Issue acceptance pipeline](docs/issue-acceptance.md).
+
+---
+
+## Automated Issue Acceptance Pipeline
+
+This repository includes an automated GitHub Actions Issue triage and acceptance re-review workflow (`.github/workflows/issue-acceptance.yml`) using `.github/ISSUE_TEMPLATE/acceptance-issue.yml` and `.github/issue-acceptance-config.json`:
+
+- Triages all Issues (Open+Closed duplicate checks and quality checks) and follow-up comments under strict `@ZS912719` actor gating, attaching the `acceptance-review` label on published reviews.
+- Runs only maintainer-approved offline test plans inside a `cache-mode: none` isolated job without provider or publisher credentials.
+- Evaluates acceptance criteria via DeepSeek (`deepseek-v4.1-flash`, `DEEPSEEK_API_KEY` secret) under per-run randomized nonce envelopes, fail-closed deterministic template rendering, and a `2.00 CNY` periodic budget policy (comment-only reporting; auto-close disabled).
+
+See [docs/issue-acceptance.md](docs/issue-acceptance.md) for setup, secret configuration, budget hard-cap guidance, and verification boundaries.
