@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "skill_version": "0.2.0",
+  "skill_source_commit": "1c08a567db589f9dab5cb834ba10154d8299600a",
+  "repository": "ZS912719/stop-being-a-humain-api",
+  "default_branch": "main",
+  "scope": {
+    "all_issues": true,
+    "initial_issue_duplicate_check": true,
+    "all_followup_comments": true,
+    "exclude_pull_request_comments": true
+  },
+  "label_policy": {
+    "review_label": "acceptance-review",
+    "auto_create_label": true,
+    "label_color": "1d76db",
+    "label_description": "Reviewed by the automated Issue acceptance pipeline",
+    "apply_on_out_of_scope": false,
+    "apply_on_external_notice": false
+  },
+  "concurrency": {
+    "mode": "coalesce_latest"
+  },
+  "actors": {
+    "authorized_actors": [
+      "ZS912719"
+    ],
+    "authorized_maintainers": [
+      "ZS912719"
+    ],
+    "authorized_implementation_bots": []
+  },
+  "publisher_identity": {
+    "allowed_bot_logins": [
+      "github-actions[bot]"
+    ],
+    "allowed_bot_user_ids": [
+      41898282
+    ],
+    "allowed_app_ids": [
+      15368
+    ],
+    "require_bot_type": true
+  },
+  "provider": {
+    "name": "deepseek",
+    "model": "deepseek-v4.1-flash",
+    "endpoint": "https://api.deepseek.com/chat/completions",
+    "allowed_hosts": [
+      "api.deepseek.com"
+    ],
+    "secret_name": "DEEPSEEK_API_KEY",
+    "allow_repo_content_transfer": true,
+    "allow_redirects": false
+  },
+  "budget": {
+    "currency": "CNY",
+    "accounting_period": "monthly",
+    "aggregate_budget_cny": 2.0,
+    "per_review_budget_cny": 0.25,
+    "max_calls_per_review": 2,
+    "max_input_tokens_per_review": 50000,
+    "max_output_tokens_per_review": 8000,
+    "request_timeout_seconds": 180,
+    "max_retries": 1,
+    "input_cny_per_1m_tokens": 1.0,
+    "output_cny_per_1m_tokens": 2.0,
+    "require_provider_hard_cap_note": true
+  },
+  "corpus": {
+    "max_pages": 5,
+    "per_page": 100,
+    "max_issues": 200,
+    "max_issue_excerpt_chars": 600
+  },
+  "test_policy": {
+    "require_maintainer_plan_approval": true,
+    "cache_mode": "none",
+    "default_timeout_seconds": 180,
+    "max_timeout_seconds": 300,
+    "allow_network": false,
+    "allow_paid_calls": false,
+    "allowed_environments": [
+      "linux-python"
+    ],
+    "allowed_command_prefixes": [
+      [
+        "python",
+        "-m",
+        "pytest"
+      ],
+      [
+        "python",
+        "-m",
+        "unittest"
+      ],
+      [
+        "python",
+        "-c"
+      ],
+      [
+        "node"
+      ]
+    ]
+  },
+  "publication": {
+    "comment_mode": "append",
+    "auto_close_completed": false,
+    "auto_close_duplicate": false,
+    "reviewer_version": "0.2.0"
+  },
+  "limits": {
+    "max_summary_chars": 600,
+    "max_cell_chars": 320,
+    "max_findings": 20,
+    "max_remediations": 20,
+    "max_duplicates": 5,
+    "max_report_chars": 24000
+  }
+}

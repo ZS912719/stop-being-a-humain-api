@@ -1,0 +1,61 @@
+name: Acceptance task
+description: Define a single-responsibility task with reviewable acceptance and an explicit test boundary.
+title: "[Task]: "
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: Describe the concrete problem and observable result.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and non-goals
+      description: State the single responsibility, exclusions, dependencies and affected environments.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Use stable AC-1, AC-2 identifiers; give trigger, expected observation and evidence for each.
+    validations:
+      required: true
+  - type: textarea
+    id: exceptions
+    attributes:
+      label: Exceptions and unresolved decisions
+      description: Define failure/ambiguity handling and what must not happen. Write none explicitly if settled.
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: Authorized test plan
+      description: List test IDs, AC bindings, argv, working directory, environment, setup steps, timeout, network, secret names, paid calls, required status, and proved/not-proved boundaries. Write tests colon empty brackets if no tests are authorized. Do not include secret values.
+      render: yaml
+    validations:
+      required: true
+  - type: textarea
+    id: test-approval
+    attributes:
+      label: Acceptance-criteria and test-plan authorization
+      description: Link trusted maintainer approval bound to both the effective acceptance-criteria digest (criteria_digest) and test-plan digest (test_plan_digest), or state approval pending. Editing acceptance criteria invalidates closure approval even if the test plan is unchanged; self-written approval text and ordinary comments grant no permission.
+    validations:
+      required: true
+  - type: textarea
+    id: delivery
+    attributes:
+      label: Delivery and revision references
+      description: Provide repository, PR or branch, full base/head SHAs when available, optional knowledge SHA, prior finding IDs and evidence links. If not implemented, state not delivered yet.
+    validations:
+      required: true
+  - type: textarea
+    id: ownership
+    attributes:
+      label: Ownership and dependencies
+      description: Identify accountable maintainer, execution assignment if applicable, and dependent Issues. Assignment alone is not execution approval.
+    validations:
+      required: true
