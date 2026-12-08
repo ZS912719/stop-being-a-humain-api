@@ -1,0 +1,24 @@
+{
+  "state": ".local/codex-claude/state.sqlite",
+  "space_id": "YOUR_PROVISIONED_SPACE",
+  "source": "YOUR_READ_ONLY_SOURCE_CHECKOUT",
+  "task": "Read-only audit. Create pending proposals and advisory feedback only.",
+  "max_rounds": 2,
+  "author_timeout": 180,
+  "reviewer_timeout": 180,
+  "total_timeout": 600,
+  "author": {
+    "kind": "codex",
+    "command": ["codex"],
+    "args": ["--model", "YOUR_CODEX_MODEL"],
+    "cwd": "YOUR_ISOLATED_AUTHOR_WORKSPACE",
+    "environment": {}
+  },
+  "reviewer": {
+    "kind": "claude",
+    "command": ["claude"],
+    "args": ["--model", "YOUR_CLAUDE_MODEL", "--mcp-config", "YOUR_SESSION_MCP_JSON"],
+    "cwd": "YOUR_ISOLATED_REVIEWER_WORKSPACE",
+    "environment": {}
+  }
+}

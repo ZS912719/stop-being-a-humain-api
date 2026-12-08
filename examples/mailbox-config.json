@@ -1,0 +1,28 @@
+{
+  "state": ".local/new-mailbox/state.sqlite",
+  "space_id": "YOUR_PROVISIONED_SPACE",
+  "source": "YOUR_READ_ONLY_SOURCE_CHECKOUT",
+  "task": "Read-only audit. Create pending proposals and advisory feedback only.",
+  "max_rounds": 3,
+  "max_attempts": 3,
+  "poll_interval": 2,
+  "lease_seconds": 30,
+  "author_timeout": 300,
+  "reviewer_timeout": 300,
+  "total_timeout": 1200,
+  "author": {
+    "kind": "deepseek",
+    "command": ["dsh"],
+    "profile": "YOUR_HEADLESS_PROFILE",
+    "args": [],
+    "cwd": "YOUR_ISOLATED_AUTHOR_WORKSPACE",
+    "environment": {}
+  },
+  "reviewer": {
+    "kind": "antigravity",
+    "command": ["agy"],
+    "args": ["--model", "YOUR_AUTHORIZED_MODEL"],
+    "cwd": "YOUR_ISOLATED_REVIEWER_WORKSPACE",
+    "environment": {}
+  }
+}

@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-knowledge-contracts"
+version = "0.2.0"
+description = "Pure v1 contracts, validators, digests, errors, and stdio MCP framing for Agent Knowledge"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["agent_knowledge_contracts*"]

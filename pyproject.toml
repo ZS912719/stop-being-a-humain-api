@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-knowledge-local"
+version = "0.2.0"
+description = "Local stdio MCP plugin for multi-agent collaboration with shared SQLite/Git project knowledge, role inboxes, duplicate-work preflight, and human-approved scheduling"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2,<4"]
+test = ["pytest>=8,<10", "PyYAML>=6,<7", "setuptools>=68"]
+
+[project.scripts]
+ak-local = "agent_knowledge_local.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["packages/shared-contracts", "packages/local-execution"]
+include = ["agent_knowledge_contracts*", "agent_knowledge_local*"]
+
+[tool.setuptools.package-data]
+agent_knowledge_local = ["remote_probe.cjs"]

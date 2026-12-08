@@ -1,0 +1,27 @@
+{
+  "state": ".local/team/state.sqlite",
+  "space_id": "YOUR_MANAGED_SPACE",
+  "source": "YOUR_READ_ONLY_SOURCE_CHECKOUT",
+  "task": "Read-only audit; create pending knowledge proposals and advisory feedback only.",
+  "feature_key": "source-audit",
+  "scope": ["src"],
+  "unattended_revision": 1,
+  "max_rounds": 2,
+  "author_timeout": 180,
+  "reviewer_timeout": 180,
+  "total_timeout": 600,
+  "author": {
+    "agent_id": "YOUR_CONFIRMED_AUTHOR_ID",
+    "kind": "codex",
+    "command": ["codex"],
+    "args": ["--model", "YOUR_CODEX_MODEL"],
+    "cwd": "YOUR_ISOLATED_AUTHOR_WORKSPACE"
+  },
+  "reviewer": {
+    "agent_id": "YOUR_CONFIRMED_REVIEWER_ID",
+    "kind": "antigravity",
+    "command": ["agy"],
+    "args": [],
+    "cwd": "YOUR_ISOLATED_REVIEWER_WORKSPACE"
+  }
+}

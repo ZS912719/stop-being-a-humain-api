@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-knowledge-local"
+version = "0.2.0"
+description = "Local agent execution, mailboxes, scheduler, legacy knowledge, and human reconciliation for Agent Knowledge"
+requires-python = ">=3.12"
+dependencies = ["agent-knowledge-contracts>=0.2.0,<0.3.0"]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2,<4"]
+
+[project.scripts]
+ak-local = "agent_knowledge_local.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["agent_knowledge_local*"]
+
+[tool.setuptools.package-data]
+agent_knowledge_local = ["remote_probe.cjs"]
