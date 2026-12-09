@@ -20,9 +20,21 @@ def serve_client(
     initialized = False
     ready = False
     for line in incoming:
+        if not line.strip():
+            continue
         message = {}
         try:
             message = json.loads(line)
+        except json.JSONDecodeError as error:
+            response = {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": f"Parse error: {error}"},
+            }
+            outgoing.write(json.dumps(response, ensure_ascii=False) + "\n")
+            outgoing.flush()
+            continue
+        try:
             method = message["method"]
             params = message.get("params", {})
             if method == "initialize":
@@ -61,6 +73,5 @@ def serve_client(
                 "id": message.get("id") if isinstance(message, dict) else None,
                 "error": {"code": -32600, "message": str(error)},
             }
-        if not isinstance(message, dict) or "id" in message:
-            outgoing.write(json.dumps(response, ensure_ascii=False) + "\n")
-            outgoing.flush()
+        outgoing.write(json.dumps(response, ensure_ascii=False) + "\n")
+        outgoing.flush()
