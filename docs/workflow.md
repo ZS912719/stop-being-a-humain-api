@@ -4,7 +4,7 @@ For automatic author/reviewer handoff, use [role mailboxes and the local schedul
 Message receipts, task delivery, advisory feedback, formal review and publication are separate
 states; only explicit operator review and grant can authorize publication.
 
-All operations use the same `Service`; the CLI accepts keyword arguments in a JSON file through `call METHOD --input FILE`. `methods` prints the agent methods and schemas. `python -m agent_knowledge --help` lists operator commands. Calls fail with nonzero exit status on domain errors; records include their current `version` for the next `expected` compare-and-swap.
+All operations use the same `Service`; the CLI accepts keyword arguments in a JSON file through `call METHOD --input FILE`. `methods` prints the agent methods and schemas. `ak-local --help` (or `python -m agent_knowledge_local --help`) lists operator commands. Calls fail with nonzero exit status on domain errors; records include their current `version` for the next `expected` compare-and-swap.
 
 ## Start and inspect
 
@@ -16,7 +16,7 @@ All operations use the same `Service`; the CLI accepts keyword arguments in a JS
 
 `evidence(space_id, statement, reference, verification, limitations, evidence_id)` stores an observation. The reference must contain a SHA-256 digest plus either `{repository,commit,path}` or `{url,captured_at}`. The service records supplied provenance and scope; it does not execute arbitrary evidence commands. `invalidate(evidence_id, expected, reason)` preserves history and changes current validity. Dependent knowledge is then surfaced as needing review and old approval digests cannot authorize publication.
 
-`propose(space_id, base, changes, rationale, proposal_id)` mechanically validates a full candidate Git tree. A change is `{action:"upsert",path:"topic/note.md",document:{...}}` or `{action:"delete",path:"topic/note.md"}`. Rename uses delete and upsert with the same stable ID. `scripts/demo.py` includes a complete document example. Required document fields are defined in `knowledge.validate`; applicability conditions currently support exact `branch`, `environment`, `commit` and `task_id`. Source implementation version and knowledge Git version are separate.
+`propose(space_id, base, changes, rationale, proposal_id)` mechanically validates a full candidate Git tree. A change is `{action:"upsert",path:"topic/note.md",document:{...}}` or `{action:"delete",path:"topic/note.md"}`. Rename uses delete and upsert with the same stable ID. See `examples/` and `agent_knowledge_local.knowledge.validate` for the required document fields; applicability conditions currently support exact `branch`, `environment`, `commit` and `task_id`. Source implementation version and knowledge Git version are separate.
 
 Knowledge types are `observation`, `interpretation`, `decision`, `proposal`; validity states are `valid`, `needs_review`, `invalid`. Relations use `type`, `target`, `origin` (`human`, `program`, `model`) and optional `confirmed`. Supported relation types are `supported_by`, `derived_from`, `depends_on`, `supersedes`, `contradicts`, `applies_to`. Model relations cannot be submitted as confirmed. Origin metadata is contributor provenance, not independent identity attestation.
 
@@ -31,7 +31,7 @@ contract, CLI configuration, bounded execution and recovery. An `accept` recomme
 not formal approval and cannot grant publication or invalidate evidence.
 
 ```powershell
-python -m agent_knowledge --state .local/state.sqlite review-show PROPOSAL_ID
+python -m agent_knowledge_local --state .local/state.sqlite review-show PROPOSAL_ID
 ```
 
 This displays the exact base, candidate, diff, digest, evidence and policy. `review_packet(proposal_id)` returns the same information structurally for other clients. The operator then creates a concrete JSON review request containing `proposal_id`, `expected`, `approval_digest`, `decision` and `reason`, and calls `review`. Decisions are `approve`, `reject`, `narrow_scope`, `request_evidence`. Narrowing or adding evidence produces a new proposal; approving an older digest is refused. The reviewer is the local OS transport identity, not a JSON field and not a cryptographically verified human.
@@ -49,7 +49,7 @@ An editor clone can be created with `git clone .local/knowledge.git .local/edito
 `load_offer(offer_id)` verifies exact committed bytes and returns an offer plus document payloads. It records delivery to the caller, separately from observation and actual model input. This is not a model-load acknowledgement. Only the instrumented local Ollama adapter records the exact manifest in the request it constructed:
 
 ```powershell
-python -m agent_knowledge --state .local/state.sqlite host --offer OFFER_ID --model YOUR_INSTALLED_MODEL --prompt "Explain the current storage rules"
+python -m agent_knowledge_local --state .local/state.sqlite host --offer OFFER_ID --model YOUR_INSTALLED_MODEL --prompt "Explain the current storage rules"
 ```
 
 The adapter stores hashes and metadata, not raw prompts or conversations. A model response is required before issuing a successful receipt. Lost responses remain `delivery_unknown`; retries are deliberate new model calls, not guaranteed exactly once. A receipt cannot prove comprehension or detect server-side truncation. `restart_task(task_id, expected)` changes the session epoch, invalidates old offers and requires reloading after restart, compaction or lost instrumentation. MCP clients only receive guidance-mode offers and cannot claim adapter load receipts.

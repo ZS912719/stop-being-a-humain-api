@@ -6,10 +6,10 @@ required. Update/reload the backend in each host after installing a new archive.
 
 ## Build the connection configuration
 
-From the checkout, or through the installed `ak` executable:
+From the checkout, or through the installed `ak-local` executable:
 
 ```powershell
-ak --state .local/team/state.sqlite --agent-id opencode-author opencode-config
+ak-local --state .local/team/state.sqlite --agent-id opencode-author opencode-config
 ```
 
 The command prints a JSON fragment for OpenCode 2. It does not open/create a database, register
@@ -23,7 +23,7 @@ or included. Generated machine paths belong in private configuration, outside so
 Merge the generated `mcp.servers` entry into the project's OpenCode `opencode.json` or
 `opencode.jsonc`, preserving existing models, permissions and other servers. Inspect an existing
 server with the same name before replacing it, or use `--server-name another-team`. The V2
-fragment sets `codemode: false` to expose the backend's 28 tools directly. A V1 MCP-only fragment
+fragment sets `codemode: false` to expose the `ak-local mcp` backend's 30 tools directly (`LocalExecutionMcpClient`). A V1 MCP-only fragment
 is available with `--config-version 1`: V1 uses `mcp.<name>` and `enabled`, whereas V2 uses
 `mcp.servers.<name>` and `disabled`. Do not mix those formats.
 
@@ -85,17 +85,17 @@ before unattended work. Unanswerable permission requests are rejected by the non
 Replace placeholders in [the managed example](../examples/mailbox-opencode.json). Configure each
 participant's isolated workspace MCP against the same database, with its matching agent ID.
 If OpenCode fills both phases, use separate worker IDs and corresponding workspace configurations.
-Confirm memberships/capabilities, enable unattended scheduling through `ak configure`, and use
+Confirm memberships/capabilities, enable unattended scheduling through `ak-local configure`, and use
 the actual policy revision; [unattended settings](unattended-settings.md) describe exact approval.
 The example's revision `1` is a placeholder, not a consent grant.
 
 ```powershell
-python -m agent_knowledge.scheduler preflight --config .local/mailbox-opencode.json
-python -m agent_knowledge.scheduler create --config .local/mailbox-opencode.json --run-dir .local/opencode-run
-python -m agent_knowledge.scheduler step --run-dir .local/opencode-run --dry-run
-python -m agent_knowledge.scheduler run --run-dir .local/opencode-run
-python -m agent_knowledge.scheduler status --run-dir .local/opencode-run
-python -m agent_knowledge.scheduler stop --run-dir .local/opencode-run
+python -m agent_knowledge_local.scheduler preflight --config .local/mailbox-opencode.json
+python -m agent_knowledge_local.scheduler create --config .local/mailbox-opencode.json --run-dir .local/opencode-run
+python -m agent_knowledge_local.scheduler step --run-dir .local/opencode-run --dry-run
+python -m agent_knowledge_local.scheduler run --run-dir .local/opencode-run
+python -m agent_knowledge_local.scheduler status --run-dir .local/opencode-run
+python -m agent_knowledge_local.scheduler stop --run-dir .local/opencode-run
 ```
 
 Preflight calls only help/version. It does not verify authentication or MCP tool permissions.

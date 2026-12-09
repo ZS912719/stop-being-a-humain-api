@@ -23,7 +23,7 @@ The local human operator enables collaboration using `configure_team`:
 Save this as a local JSON file and run:
 
 ```powershell
-python -m agent_knowledge --state .local/state.sqlite call configure_team --input .local/team.json
+python -m agent_knowledge_local --state .local/state.sqlite call configure_team --input .local/team.json
 ```
 
 Configure each client's MCP process against this same SQLite location, with a distinct stable
@@ -31,7 +31,7 @@ Configure each client's MCP process against this same SQLite location, with a di
 `--agent-id developer-a` before `mcp` in the command arguments:
 
 ```powershell
-python -m agent_knowledge --state .local/state.sqlite --agent-id developer-a mcp
+python -m agent_knowledge_local --state .local/state.sqlite --agent-id developer-a mcp
 ```
 
 An agent ID identifies a logical worker, independently of Codex/Antigravity/DeepSeek/Claude and
@@ -65,7 +65,7 @@ remain user instructions; structured scopes/capabilities constrain work registra
 cannot sandbox arbitrary filesystem work performed outside it.
 
 The operator inspects the returned role, boundary, scope and capabilities and submits
-`confirm_membership` through `ak call`, binding their exact `input_digest`:
+`confirm_membership` through `ak-local call` (or `python -m agent_knowledge_local call`), binding their exact `input_digest`:
 
 ```json
 {"space_id":"demo","agent_id":"developer-a","input_digest":"DIGEST_FROM_REQUEST"}
@@ -103,10 +103,10 @@ agent's inspection; text similarity alone never establishes that a feature is im
 The human operator displays the full request with:
 
 ```powershell
-python -m agent_knowledge --state .local/state.sqlite team-review CHECK_ID
+python -m agent_knowledge_local --state .local/state.sqlite team-review CHECK_ID
 ```
 
-Then the operator submits `decide_work` through `ak call`:
+Then the operator submits `decide_work` through `ak-local call`:
 
 ```json
 {
@@ -192,7 +192,7 @@ regenerate the file beside the restored database.
 
 ## Compatibility, authority and notifications
 
-MCP now exposes 28 tools. Membership confirmation, setup, inspection, work decisions and recovery
+`ak-local mcp` (`LocalExecutionMcpClient`) exposes 30 tools (the 28 local knowledge/team/mailbox tools plus read-only `list_execution_receipts` and `get_execution_receipt`). Membership confirmation, setup, inspection, work decisions and recovery
 are operator-only, absent from agent discovery. All legacy MCP mutations require managed onboarding
 and a current approved work lease. Legacy reads remain available. Existing Python/CLI local workflows
 remain compatible in spaces that have not enabled managed collaboration. Managed spaces now

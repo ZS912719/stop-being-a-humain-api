@@ -12,9 +12,9 @@ Requirements: Python 3.12+, Git, and OpenSSL for a 14-day self-signed test certi
 22+ is needed for the handoff probe, not the Python listener. Run from the source checkout:
 
 ```powershell
-python -m agent_knowledge.remote prepare --destination .local/two-device-test --host HOST_IPV4
+python -m agent_knowledge_local.remote prepare --destination .local/two-device-test --host HOST_IPV4
 # If OpenSSL is not on PATH, append --openssl with the executable's path.
-python -m agent_knowledge.remote serve --config .local/two-device-test/host.json
+python -m agent_knowledge_local.remote serve --config .local/two-device-test/host.json
 ```
 
 Alternatively run the generated `.local/two-device-test/Start-Host.ps1`; it pins the Python
