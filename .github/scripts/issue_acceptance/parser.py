@@ -22,10 +22,10 @@ from .models import (
 )
 
 SECTION_HEADING_RE = re.compile(r"^#{2,3}\s+(.+?)\s*$", re.MULTILINE)
-AC_LINE_RE = re.compile(
-    r"^\s*(?:[-*+]\s*)?(?:\*\*)?(AC-\d+)(?:\*\*)?\s*[:\-]\s*(.+?)\s*$",
-    re.MULTILINE,
+AC_START_RE = re.compile(
+    r"^\s*(?:[-*+]\s*)?(?:\*\*)?(AC-\d+)(?:\*\*)?\s*[:\-](?:\*\*)?\s*(.*)$"
 )
+HEADING_RE = re.compile(r"^#{1,6}\s+")
 YAML_BLOCK_RE = re.compile(r"```(?:ya?ml)?\s*\n(.*?)\n```", re.DOTALL | re.IGNORECASE)
 FULL_SHA_RE = re.compile(r"\b[0-9a-f]{40}\b")
 PR_REF_RE = re.compile(
@@ -71,23 +71,72 @@ def parse_issue_sections(body: str | None) -> dict[str, str]:
 
 
 def extract_acceptance_criteria(body: str | None) -> ParsedCriteria:
-    """Extract numbered AC-* items and compute canonical criteria_digest."""
+    """Extract canonical multiline AC-* items, reject duplicate IDs, and compute criteria_digest."""
     sections = parse_issue_sections(body)
-    search_text = sections.get("acceptance criteria") or (body or "")
+    if "acceptance criteria" in sections:
+        search_text = sections["acceptance criteria"]
+    else:
+        search_text = (body or "").replace("\r\n", "\n").replace("\r", "\n")
+
+    blocks: list[tuple[str, list[str]]] = []
+    current_id: str | None = None
+    current_lines: list[str] = []
+
+    for raw_line in search_text.split("\n"):
+        match = AC_START_RE.match(raw_line)
+        if match:
+            if current_id is not None:
+                blocks.append((current_id, current_lines))
+            current_id = match.group(1).strip().upper()
+            first_part = " ".join(match.group(2).split())
+            current_lines = [first_part] if first_part else []
+            continue
+
+        if current_id is not None:
+            if HEADING_RE.match(raw_line.lstrip()):
+                blocks.append((current_id, current_lines))
+                current_id = None
+                current_lines = []
+                continue
+            norm_line = " ".join(raw_line.split())
+            if norm_line:
+                current_lines.append(norm_line)
+
+    if current_id is not None:
+        blocks.append((current_id, current_lines))
+
+    entries: list[tuple[str, str]] = []
     seen: dict[str, str] = {}
-    for match in AC_LINE_RE.finditer(search_text):
-        ac_id = match.group(1).strip().upper()
-        ac_text = " ".join(match.group(2).strip().split())
-        if ac_id not in seen:
+    duplicate_ids: set[str] = set()
+    for ac_id, block_lines in blocks:
+        ac_text = "\n".join(block_lines)
+        entries.append((ac_id, ac_text))
+        if ac_id in seen:
+            duplicate_ids.add(ac_id)
+        else:
             seen[ac_id] = ac_text
+
+    error: str | None = None
+    if duplicate_ids:
+        sorted_dups = sorted(duplicate_ids, key=lambda item: int(item.split("-")[1]))
+        error = f"Duplicate acceptance criterion IDs: {', '.join(sorted_dups)}"
+
     criteria = [
         AcceptanceCriterion(criterion_id=k, text=v)
         for k, v in sorted(seen.items(), key=lambda item: int(item[0].split("-")[1]))
     ]
-    digest = canonical_sha256(
-        [{"id": c.criterion_id, "text": c.text} for c in criteria]
-    )
-    return ParsedCriteria(criteria=criteria, criteria_digest=digest)
+    if error is not None:
+        digest = canonical_sha256(
+            {
+                "error": error,
+                "entries": [{"id": cid, "text": txt} for cid, txt in entries],
+            }
+        )
+    else:
+        digest = canonical_sha256(
+            [{"id": c.criterion_id, "text": c.text} for c in criteria]
+        )
+    return ParsedCriteria(criteria=criteria, criteria_digest=digest, error=error)
 
 
 def _extract_yaml_payload(section_text: str) -> Any:
@@ -217,6 +266,7 @@ def verify_maintainer_approvals(
     criteria_digest: str,
     test_plan_digest: str | None,
     policy: ReviewPolicy,
+    criteria_error: str | None = None,
 ) -> ApprovalProvenance:
     """Resolve verified maintainer approvals bound strictly to current criteria_digest and test_plan_digest."""
     criteria_approved = False
@@ -254,7 +304,12 @@ def verify_maintainer_approvals(
                     prior_plan_digest_seen = True
 
     invalidation_reasons: list[str] = []
-    if not criteria_approved and prior_criteria_digest_seen:
+    if criteria_error:
+        criteria_approved = False
+        criteria_approver = None
+        criteria_comment_id = None
+        invalidation_reasons.append(criteria_error)
+    elif not criteria_approved and prior_criteria_digest_seen:
         invalidation_reasons.append("criteria_digest changed since prior maintainer approval")
     if test_plan_digest and not plan_approved and prior_plan_digest_seen:
         invalidation_reasons.append("test_plan_digest changed since prior maintainer approval")

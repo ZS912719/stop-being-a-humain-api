@@ -400,6 +400,8 @@ def check_freshness(
         non_publisher_comments=non_pub,
         head_sha=packet.candidate.head_sha,
     )
+    if live_criteria.error:
+        return False, f"Acceptance criteria invalid: {live_criteria.error}"
     if live_criteria.criteria_digest != packet.criteria.criteria_digest:
         return False, "Acceptance criteria changed since review began"
     if live_plan.digest != packet.test_plan.digest:
@@ -419,7 +421,7 @@ def should_auto_close_completed(
     """Deterministic gate for completed closure; duplicates and unapproved criteria never close."""
     if not policy.publication.auto_close_completed:
         return False
-    if not fresh or final_verdict != "pass":
+    if not fresh or final_verdict != "pass" or packet.criteria.error:
         return False
     if not packet.approvals.criteria_approved or not packet.approvals.test_plan_approved:
         return False
@@ -677,7 +679,10 @@ def publish_review(
         status_note = "Duplicate reported by comment only; Issue kept open for human confirmation."
 
     if final_verdict == "pass":
-        if packet.test_plan.status == "valid" and packet.test_plan.tests:
+        if packet.criteria.error:
+            final_verdict = "changes_requested"
+            status_note = f"Acceptance criteria invalid ({packet.criteria.error}); downgraded from pass."
+        elif packet.test_plan.status == "valid" and packet.test_plan.tests:
             if evidence is None or not evidence.executed or not evidence.all_required_passed:
                 final_verdict = "changes_requested" if (evidence and evidence.executed) else "incomplete"
                 status_note = "Required authorized tests did not execute and pass; downgraded from pass."

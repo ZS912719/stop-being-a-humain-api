@@ -384,7 +384,11 @@ def collect_packet(
     parsed_criteria = extract_acceptance_criteria(issue_body)
     parsed_plan = extract_test_plan(issue_body)
     approvals = verify_maintainer_approvals(
-        raw_comments, parsed_criteria.criteria_digest, parsed_plan.digest, policy
+        raw_comments,
+        parsed_criteria.criteria_digest,
+        parsed_plan.digest,
+        policy,
+        criteria_error=parsed_criteria.error,
     )
     review_requests = extract_review_requests(issue_body, raw_comments, policy)
     artifact_flags = compute_artifact_flags(issue_body, parsed_criteria, parsed_plan, review_requests)

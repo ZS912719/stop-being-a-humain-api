@@ -64,6 +64,7 @@ def _packet_from_dict(data: dict[str, Any]) -> ImmutablePacket:
         criteria=ParsedCriteria(
             criteria=[AcceptanceCriterion(**c) for c in data["criteria"]["criteria"]],
             criteria_digest=data["criteria"]["criteria_digest"],
+            error=data["criteria"].get("error"),
         ),
         test_plan=ParsedTestPlan(
             status=data["test_plan"]["status"],

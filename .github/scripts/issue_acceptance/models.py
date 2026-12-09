@@ -137,6 +137,7 @@ class AcceptanceCriterion:
 class ParsedCriteria:
     criteria: list[AcceptanceCriterion]
     criteria_digest: str
+    error: str | None = None
 
 
 @dataclass(frozen=True)
