@@ -389,4 +389,37 @@ Each connected harness runs with the **same** `--state` database and a **distinc
 - `packages/local-execution/agent_knowledge_local/`: `ak-local` CLI/MCP server, team onboarding/preflight/inbox (`team.py`), provider CLI adapters (`adapters.py`, `opencode.py`), local mailboxes and scheduler (`mailbox.py`, `scheduler.py`, `automation.py`, `coordinator.py`), scoped executor & receipts (`executor.py`, `receipts.py`, `reconcile.py`), Tk operator GUI (`settings.py`), SQLite/Git knowledge store (`store.py`, `service.py`, `knowledge.py`, `backup.py`, `locking.py`), and legacy helpers (`remote.py`, `host.py`, `legacy.py`).
 - `bin/`: optional Node.js 22+ launcher (`ak-local.cjs`, `runtime.cjs`).
 - `examples/`: starter JSON configs for spaces, tasks, execution requests, and multi-client mailboxes.
+- `tests/`: offline regression, packaging, and contract boundary suite (`pytest`).
+- `.github/workflows/ci.yml`: cross-platform CI matrix (`ubuntu-latest`, `windows-latest`) covering source tests, isolated installs, and `npm pack` startup.
 - `docs/`: detailed guides for [local execution](docs/local-execution.md), [team onboarding](docs/team-onboarding.md), [mailboxes](docs/mailboxes.md), [unattended settings](docs/unattended-settings.md), [OpenCode](docs/opencode.md), [revision loop](docs/revision-loop.md), [workflow](docs/workflow.md), [design](docs/design.md), and [two-device discovery](docs/two-device-test.md).
+
+---
+
+## Testing & CI
+
+### Prerequisites & Running Offline
+
+The regression suite runs completely offline using temporary directories, SQLite databases, local Git repositories, and Python stub processes—no model API keys, network access, or GitHub tokens are required.
+
+Install explicit test and build prerequisites (`pytest>=8,<10`, `setuptools>=68` for `--no-build-isolation` packaging checks):
+
+```bash
+python -m pip install pytest setuptools
+python -m pytest -v tests
+```
+
+`pyproject.toml` configures `pythonpath = ["packages/shared-contracts", "packages/local-execution"]`, so a clean clone runs directly against the repository packages without requiring an editable install first.
+
+### Packaging & Environment Boundaries
+
+The test suite and [CI workflow](.github/workflows/ci.yml) (which runs on `ubuntu-latest` and `windows-latest` across Python `3.12`/`3.13` and Node.js `22`) distinguish four distinct verification targets:
+
+- **Source checkout (`pytest tests`)**: exercises MCP stdio framing/envelope validation, 30-tool discovery and privilege separation, team onboarding/preflight/case-alias overlap/lease/broadcast contracts, knowledge lifecycle, backup/restore and strictly read-only legacy inspection, `LocalExecutor` write-boundary & Git metadata/worktree auditing, bounded stub scheduler rounds, and static AST import boundaries.
+- **Isolated root-package install (`pip install --no-build-isolation --no-deps .`)**: verifies combined distribution metadata and installed `ak-local` entrypoint startup outside the checkout.
+- **Isolated split-package install (`pip install --no-build-isolation --no-deps ./packages/shared-contracts ./packages/local-execution`)**: verifies independent two-package installation and 30-tool MCP handshake outside the checkout.
+- **Node launcher & `npm pack` archive**: packs the tarball offline, extracts it to an isolated directory, and verifies `node bin/ak-local.cjs` completes `initialize` + `tools/list` (30 tools, empty stderr).
+
+### Validation Scope
+
+- **What the tests prove**: Local deterministic contracts at the tested commit—offline packaging and startup across source/wheel/npm-archive boundaries, JSON-RPC 2.0 stdio framing and `-32700`/`-32600` error handling, operator-vs-MCP privilege separation, team preflight/lease/idempotency/broadcast invariants (including Windows case-alias overlap while preserving strict `covers` boundaries), post-run workspace and Git metadata/worktree audit enforcement, reconcile-before-replay recovery, and bounded stub scheduler handoff.
+- **What the tests do NOT prove**: Real LLM behavior, provider authentication/billing (`codex`, `claude`, `deepseek`, `antigravity`, `opencode`), OS-level adversarial process isolation under the same user account, complete JSON-RPC/MCP fuzzing, interactive Tk GUI usability, PostgreSQL backends, or live two-device network execution.

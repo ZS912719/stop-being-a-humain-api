@@ -24,3 +24,7 @@ include = ["agent_knowledge_contracts*", "agent_knowledge_local*"]
 
 [tool.setuptools.package-data]
 agent_knowledge_local = ["remote_probe.cjs"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["packages/shared-contracts", "packages/local-execution"]
