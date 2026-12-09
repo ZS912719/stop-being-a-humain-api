@@ -392,15 +392,44 @@ def check_freshness(
                 )
             )
 
+    live_head_sha = packet.candidate.head_sha
+    if packet.candidate.pull_request is not None:
+        try:
+            pr_data, _ = client.request_json(
+                "GET", f"repos/{policy.repository}/pulls/{packet.candidate.pull_request}"
+            )
+        except GitHubApiError as exc:
+            return (
+                False,
+                f"Linked PR #{packet.candidate.pull_request} could not be re-resolved: {exc}",
+            )
+        if not isinstance(pr_data, dict) or not isinstance(pr_data.get("head"), dict):
+            return (
+                False,
+                f"Linked PR #{packet.candidate.pull_request} returned invalid head payload",
+            )
+        live_pr_head = str(pr_data["head"].get("sha") or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{40}", live_pr_head):
+            return (
+                False,
+                f"Linked PR #{packet.candidate.pull_request} head SHA is missing or invalid",
+            )
+        if packet.candidate.head_sha and live_pr_head != packet.candidate.head_sha.lower():
+            return (
+                False,
+                f"Linked PR #{packet.candidate.pull_request} head drifted from {packet.candidate.head_sha} to {live_pr_head}",
+            )
+        live_head_sha = live_pr_head
+
     live_snapshot = compute_snapshot_digest(
         issue_title=live_title,
         issue_body=live_body,
         criteria_digest=live_criteria.criteria_digest,
         test_plan_digest=live_plan.digest,
         non_publisher_comments=non_pub,
-        head_sha=packet.candidate.head_sha,
+        head_sha=live_head_sha,
     )
-    if live_criteria.error:
+    if live_criteria.error and live_criteria.error != packet.criteria.error:
         return False, f"Acceptance criteria invalid: {live_criteria.error}"
     if live_criteria.criteria_digest != packet.criteria.criteria_digest:
         return False, "Acceptance criteria changed since review began"
@@ -682,12 +711,37 @@ def publish_review(
         if packet.criteria.error:
             final_verdict = "changes_requested"
             status_note = f"Acceptance criteria invalid ({packet.criteria.error}); downgraded from pass."
-        elif packet.test_plan.status == "valid" and packet.test_plan.tests:
-            if evidence is None or not evidence.executed or not evidence.all_required_passed:
+        else:
+            blocking_findings = [
+                f for f in sanitized["findings"] if f["status"] in ("remaining", "new")
+            ]
+            unverified_findings = [
+                f for f in sanitized["findings"] if f["status"] == "unverified"
+            ]
+            declared_acs = [c.criterion_id.upper() for c in packet.criteria.criteria]
+            fixed_acs = {
+                f["id"].upper() for f in sanitized["findings"] if f["status"] == "fixed"
+            }
+            missing_acs = [ac for ac in declared_acs if ac not in fixed_acs]
+            if blocking_findings or sanitized["remediations"]:
+                final_verdict = "changes_requested"
+                status_note = (
+                    "Model verdict 'pass' contradicted by unresolved findings or remediations; "
+                    "downgraded to changes_requested."
+                )
+            elif packet.test_plan.status == "valid" and packet.test_plan.tests and (
+                evidence is None or not evidence.executed or not evidence.all_required_passed
+            ):
                 final_verdict = "changes_requested" if (evidence and evidence.executed) else "incomplete"
                 status_note = "Required authorized tests did not execute and pass; downgraded from pass."
-        elif packet.approvals.status != "verified":
-            status_note = f"Acceptance criteria approval status is '{packet.approvals.status}'."
+            elif unverified_findings or missing_acs:
+                final_verdict = "incomplete"
+                status_note = (
+                    "Model verdict 'pass' had unverified findings or missing acceptance criteria evidence; "
+                    "downgraded to incomplete."
+                )
+            elif packet.approvals.status != "verified":
+                status_note = f"Acceptance criteria approval status is '{packet.approvals.status}'."
 
     should_close = should_auto_close_completed(packet, evidence, final_verdict, fresh, policy)
     body = render_verified_report(

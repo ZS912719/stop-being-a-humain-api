@@ -323,22 +323,48 @@ def run_deepseek_review(
             },
         )
 
-        usage_in = est_in
-        usage_out = bounded_out
+        reported_usage_in: int | None = None
+        reported_usage_out: int | None = None
+        reconciled = False
+
+        def _reconcile_once(actual_in: int, actual_out: int) -> None:
+            nonlocal reconciled
+            if not reconciled:
+                budget_tracker.reconcile_call(res_id, actual_in, actual_out)
+                reconciled = True
+
         try:
             _, resp_text = sender(req, policy.budget.request_timeout_seconds)
             resp_json = json.loads(resp_text)
-            usage = resp_json.get("usage") if isinstance(resp_json.get("usage"), dict) else {}
-            if isinstance(usage.get("prompt_tokens"), int):
-                usage_in = int(usage["prompt_tokens"])
-            if isinstance(usage.get("completion_tokens"), int):
-                usage_out = int(usage["completion_tokens"])
-            budget_tracker.reconcile_call(res_id, usage_in, usage_out)
-            choices = resp_json.get("choices") or []
-            if not choices or not isinstance(choices[0], dict):
-                raise SchemaValidationError("Missing choices[0] in provider response")
-            content = str(((choices[0].get("message") or {}).get("content")) or "")
+            if not isinstance(resp_json, dict):
+                raise ProviderCallError("Provider response root must be a JSON object")
+
+            raw_usage = resp_json.get("usage")
+            if isinstance(raw_usage, dict):
+                pt = raw_usage.get("prompt_tokens")
+                ct = raw_usage.get("completion_tokens")
+                if isinstance(pt, int) and not isinstance(pt, bool):
+                    reported_usage_in = pt
+                if isinstance(ct, int) and not isinstance(ct, bool):
+                    reported_usage_out = ct
+
+            usage_in = reported_usage_in if reported_usage_in is not None else est_in
+            usage_out = reported_usage_out if reported_usage_out is not None else bounded_out
+
+            choices = resp_json.get("choices")
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                raise ProviderCallError("Provider response missing valid choices[0] object")
+
+            message = choices[0].get("message")
+            if not isinstance(message, dict):
+                raise ProviderCallError("Provider response choices[0].message must be an object")
+
+            content = message.get("content")
+            if not isinstance(content, str):
+                raise ProviderCallError("Provider response message.content must be a string")
+
             validated = validate_model_json(content)
+            _reconcile_once(usage_in, usage_out)
             return ModelReviewResult(
                 status="ok",
                 model_output=validated,
@@ -348,7 +374,7 @@ def run_deepseek_review(
                 cost_cny=budget_tracker.spent_cny,
             )
         except RedirectBlockedError as exc:
-            budget_tracker.reconcile_call(res_id, 0, 0)
+            _reconcile_once(0, 0)
             return ModelReviewResult(
                 status="unavailable",
                 model_output=None,
@@ -359,7 +385,7 @@ def run_deepseek_review(
                 error=str(exc),
             )
         except SchemaValidationError as exc:
-            budget_tracker.reconcile_call(res_id, usage_in, usage_out)
+            _reconcile_once(usage_in, usage_out)
             last_error = str(exc)
             if attempt + 1 >= max_attempts:
                 return ModelReviewResult(
@@ -371,9 +397,12 @@ def run_deepseek_review(
                     cost_cny=budget_tracker.spent_cny,
                     error=last_error,
                 )
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
-            # Conservative reconciliation on timeout/network failure since provider may still bill
-            budget_tracker.reconcile_call(res_id, est_in, 0)
+        except (ProviderCallError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+            # Conservative reconciliation on timeout/network/envelope failure since provider may still bill
+            _reconcile_once(
+                reported_usage_in if reported_usage_in is not None else est_in,
+                reported_usage_out if reported_usage_out is not None else 0,
+            )
             last_error = f"Provider request failed: {exc}"
             if attempt + 1 >= max_attempts:
                 return ModelReviewResult(
@@ -385,6 +414,9 @@ def run_deepseek_review(
                     cost_cny=budget_tracker.spent_cny,
                     error=last_error,
                 )
+        finally:
+            if not reconciled:
+                _reconcile_once(est_in, 0)
 
     return ModelReviewResult(
         status="unavailable",

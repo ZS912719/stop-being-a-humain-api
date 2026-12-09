@@ -50,6 +50,10 @@ class FileBudgetLedger:
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"Timed out acquiring budget ledger lock: {self._lock_path}")
                 time.sleep(0.02)
+            except PermissionError:
+                if os.name != "nt" or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.02)
             finally:
                 if fd is not None:
                     os.close(fd)
@@ -101,7 +105,9 @@ class FileBudgetLedger:
                 period_key, {"spent_cny": 0.0, "reservations": {}}
             )
             reservations = period.setdefault("reservations", {})
-            reservations.pop(reservation_id, None)
+            if reservation_id not in reservations:
+                return
+            reservations.pop(reservation_id)
             period["spent_cny"] = round(float(period.get("spent_cny", 0.0)) + max(0.0, actual_cost_cny), 6)
             self._save_state(state)
 
@@ -140,6 +146,7 @@ class BudgetTracker:
         self.input_tokens_used = 0
         self.output_tokens_used = 0
         self.spent_cny = 0.0
+        self._active_reservations: set[str] = set()
 
     @property
     def period_key(self) -> str:
@@ -166,6 +173,7 @@ class BudgetTracker:
                 f"Per-review CNY cap exceeded ({self.spent_cny + max_call_cost:.4f}>{b.per_review_budget_cny:.4f})"
             )
         res_id = self._ledger.reserve(self._period_key, max_call_cost, b.aggregate_budget_cny)
+        self._active_reservations.add(res_id)
         self.calls_made += 1
         return res_id, bounded_out
 
@@ -176,6 +184,9 @@ class BudgetTracker:
         actual_output_tokens: int,
     ) -> float:
         """Reconcile actual reported token usage against the reservation."""
+        if reservation_id not in self._active_reservations:
+            return 0.0
+        self._active_reservations.remove(reservation_id)
         actual_cost = estimate_cost_cny(actual_input_tokens, actual_output_tokens, self._policy)
         self.input_tokens_used += max(0, actual_input_tokens)
         self.output_tokens_used += max(0, actual_output_tokens)
