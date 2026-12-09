@@ -39,6 +39,10 @@ class FakeGitHubClient:
         labels_existing: set[str] | None = None,
         fail_first_post: bool = False,
         land_comment_on_failed_post: bool = False,
+        pulls_payload: dict[int, Any] | None = None,
+        commits_payload: dict[str, Any] | None = None,
+        compare_payload: dict[tuple[str, str], Any] | None = None,
+        history_pages: list[list[dict[str, Any]]] | None = None,
     ) -> None:
         self.issue_payload = issue_payload or {
             "number": 42,
@@ -52,6 +56,10 @@ class FakeGitHubClient:
         self.labels_existing = set(labels_existing or set())
         self.fail_first_post = fail_first_post
         self.land_comment_on_failed_post = land_comment_on_failed_post
+        self.pulls_payload = dict(pulls_payload or {})
+        self.commits_payload = dict(commits_payload or {})
+        self.compare_payload = dict(compare_payload or {})
+        self.history_pages = history_pages
         self.requests: list[tuple[str, str, Any]] = []
         self._post_attempts = 0
 
@@ -64,8 +72,35 @@ class FakeGitHubClient:
         from issue_acceptance.collector import GitHubApiError
 
         self.requests.append((method, path_or_url, payload))
-        if method == "GET" and path_or_url.endswith("/issues/42"):
+        issue_num = int(self.issue_payload.get("number") or 42)
+        if method == "GET" and path_or_url.endswith(f"/issues/{issue_num}"):
             return self.issue_payload, {}
+        if method == "GET" and "/pulls/" in path_or_url:
+            pr_num = int(path_or_url.rsplit("/", 1)[-1])
+            if pr_num not in self.pulls_payload:
+                raise GitHubApiError("Not Found", status_code=404)
+            entry = self.pulls_payload[pr_num]
+            if isinstance(entry, Exception):
+                raise entry
+            return entry, {}
+        if method == "GET" and "/commits/" in path_or_url:
+            sha = path_or_url.rsplit("/", 1)[-1]
+            if sha not in self.commits_payload:
+                raise GitHubApiError("Not Found", status_code=404)
+            entry = self.commits_payload[sha]
+            if isinstance(entry, Exception):
+                raise entry
+            return entry, {}
+        if method == "GET" and "/compare/" in path_or_url:
+            spec = path_or_url.rsplit("/", 1)[-1]
+            base_sha, head_sha = spec.split("...", 1)
+            key = (base_sha, head_sha)
+            if key not in self.compare_payload:
+                raise GitHubApiError("Not Found", status_code=404)
+            entry = self.compare_payload[key]
+            if isinstance(entry, Exception):
+                raise entry
+            return entry, {}
         if method == "GET" and "/labels/" in path_or_url:
             label_name = path_or_url.rsplit("/", 1)[-1]
             if label_name in self.labels_existing:
@@ -75,9 +110,9 @@ class FakeGitHubClient:
             if payload and payload.get("name"):
                 self.labels_existing.add(payload["name"])
             return payload, {}
-        if method == "POST" and path_or_url.endswith("/issues/42/labels"):
+        if method == "POST" and path_or_url.endswith(f"/issues/{issue_num}/labels"):
             return [{"name": x} for x in (payload or {}).get("labels", [])], {}
-        if method == "POST" and path_or_url.endswith("/issues/42/comments"):
+        if method == "POST" and path_or_url.endswith(f"/issues/{issue_num}/comments"):
             self._post_attempts += 1
             if self.fail_first_post and self._post_attempts == 1:
                 if self.land_comment_on_failed_post and payload:
@@ -101,7 +136,7 @@ class FakeGitHubClient:
             }
             self.comments_payload.append(comment)
             return comment, {}
-        if method == "PATCH" and path_or_url.endswith("/issues/42"):
+        if method == "PATCH" and path_or_url.endswith(f"/issues/{issue_num}"):
             if payload:
                 self.issue_payload.update(payload)
             return self.issue_payload, {}
@@ -110,6 +145,17 @@ class FakeGitHubClient:
     def paginate_get(self, path: str, max_pages: int = 20) -> tuple[list[Any], int, bool]:
         if "/comments" in path:
             return list(self.comments_payload), 1, False
+        if "/issues" in path and self.history_pages is not None:
+            items: list[Any] = []
+            pages = 0
+            truncated = False
+            for page in self.history_pages:
+                if pages >= max_pages:
+                    truncated = True
+                    break
+                items.extend(page)
+                pages += 1
+            return items, pages, truncated
         return [], 1, False
 
 

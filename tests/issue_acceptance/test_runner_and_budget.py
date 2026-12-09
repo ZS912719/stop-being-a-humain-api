@@ -9,7 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
-from issue_acceptance.budget import BudgetExhaustedError, BudgetTracker, FileBudgetLedger
+import pytest
+
+from issue_acceptance.budget import BudgetExhaustedError, BudgetTracker, FileBudgetLedger, estimate_cost_cny
 from issue_acceptance.models import ParsedTestPlan, TestSpec
 from issue_acceptance.parser import canonical_sha256
 from issue_acceptance.provider import RedirectBlockedError, run_deepseek_review
@@ -131,3 +133,110 @@ def test_provider_blocks_redirects_and_enforces_budget_and_schema(tmp_path: Path
     res_exhausted = run_deepseek_review(packet, None, repo_policy, "sk-test-fake", tracker, transport_fn=should_not_be_called)
     assert res_exhausted.status == "budget_exhausted"
     assert called["count"] == 0
+
+
+@pytest.mark.parametrize(
+    "raw_body",
+    [
+        "[]",
+        "null",
+        json.dumps({"choices": [{"message": "bad"}]}),
+        json.dumps({"choices": "bad"}),
+        json.dumps({"choices": [{"message": {"content": 123}}]}),
+    ],
+)
+def test_provider_rejects_malformed_envelopes_as_unavailable_without_leaking_exceptions(
+    tmp_path: Path, repo_policy, raw_body: str
+) -> None:
+    packet = make_sample_packet(authorized=True, has_artifacts=True)
+    ledger = FileBudgetLedger(tmp_path / "ledger.json")
+    tracker = BudgetTracker(repo_policy, ledger, period_key="2026-12")
+    attempts = {"count": 0}
+
+    def malformed_envelope_transport(req, timeout):
+        attempts["count"] += 1
+        return 200, raw_body
+
+    res = run_deepseek_review(
+        packet, None, repo_policy, "sk-test-fake", tracker, transport_fn=malformed_envelope_transport
+    )
+    assert res.status == "unavailable"
+    assert res.calls_made == 2
+    assert attempts["count"] == 2
+    assert ledger.period_summary("2026-12")["reserved_cny"] == 0.0
+
+
+def test_provider_malformed_model_json_charges_each_attempt_once(tmp_path: Path, repo_policy) -> None:
+    packet = make_sample_packet(authorized=True, has_artifacts=True)
+    ledger = FileBudgetLedger(tmp_path / "ledger.json")
+    tracker = BudgetTracker(repo_policy, ledger, period_key="2026-12")
+    payload = json.dumps(
+        {
+            "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+            "choices": [{"message": {"content": "{}"}}],
+        }
+    )
+
+    def bad_schema_transport(req, timeout):
+        return 200, payload
+
+    res = run_deepseek_review(
+        packet, None, repo_policy, "sk-test-fake", tracker, transport_fn=bad_schema_transport
+    )
+    expected_cost = round(2 * estimate_cost_cny(100, 20, repo_policy), 6)
+    assert res.status == "malformed_output"
+    assert res.calls_made == 2
+    assert res.input_tokens == 200
+    assert res.output_tokens == 40
+    assert tracker.input_tokens_used == 200
+    assert tracker.output_tokens_used == 40
+    assert res.cost_cny == expected_cost
+    summary = ledger.period_summary("2026-12")
+    assert summary["spent_cny"] == expected_cost
+    assert summary["reserved_cny"] == 0.0
+
+
+def test_runner_reports_fail_timeout_and_unavailable_deterministically(tmp_path: Path, repo_policy) -> None:
+    local_policy = replace(
+        repo_policy,
+        test_policy=replace(
+            repo_policy.test_policy,
+            allowed_command_prefixes=[[sys.executable, "-c"], *repo_policy.test_policy.allowed_command_prefixes],
+        ),
+    )
+    specs = [
+        _valid_spec([sys.executable, "-c", "import sys; sys.exit(2)"], test_id="t-fail"),
+        _valid_spec([sys.executable, "-c", "import time; time.sleep(5)"], test_id="t-timeout", timeout_seconds=1),
+        _valid_spec(["nonexistent-command-xyz", "--version"], test_id="t-unavailable"),
+    ]
+    packet = make_sample_packet(authorized=True, has_artifacts=True, plan_approved=True)
+    packet = replace(
+        packet,
+        test_plan=ParsedTestPlan(status="valid", tests=specs, digest=canonical_sha256({"t": "statuses"})),
+    )
+    bundle = run_authorized_tests(packet, tmp_path, local_policy)
+    assert bundle.executed is True
+    assert bundle.all_required_passed is False
+    by_id = {r.test_id: r for r in bundle.results}
+    assert by_id["t-fail"].status == "fail"
+    assert by_id["t-fail"].exit_code == 2
+    assert by_id["t-timeout"].status == "timeout"
+    assert by_id["t-unavailable"].status == "unavailable"
+
+
+def test_provider_timeout_returns_unavailable_with_conservative_reconciliation(tmp_path: Path, repo_policy) -> None:
+    packet = make_sample_packet(authorized=True, has_artifacts=True)
+    ledger = FileBudgetLedger(tmp_path / "ledger.json")
+    tracker = BudgetTracker(repo_policy, ledger, period_key="2026-12")
+
+    def timeout_transport(req, timeout):
+        raise TimeoutError("simulated read timeout")
+
+    res = run_deepseek_review(
+        packet, None, repo_policy, "sk-test-fake", tracker, transport_fn=timeout_transport
+    )
+    assert res.status == "unavailable"
+    assert res.calls_made == 2
+    assert res.input_tokens > 0
+    assert res.output_tokens == 0
+    assert ledger.period_summary("2026-12")["reserved_cny"] == 0.0

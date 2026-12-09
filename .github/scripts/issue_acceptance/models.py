@@ -142,6 +142,8 @@ class ParsedCriteria:
 
 @dataclass(frozen=True)
 class TestSpec:
+    __test__ = False
+
     test_id: str
     acceptance_ids: list[str]
     argv: list[str]
@@ -288,6 +290,8 @@ class ImmutablePacket:
 
 @dataclass(frozen=True)
 class TestCheckResult:
+    __test__ = False
+
     test_id: str
     acceptance_ids: list[str]
     environment: str
@@ -304,6 +308,8 @@ class TestCheckResult:
 
 @dataclass(frozen=True)
 class TestEvidenceBundle:
+    __test__ = False
+
     executed: bool
     skip_reason: str | None
     test_plan_digest: str | None
