@@ -51,12 +51,30 @@ def scope_value(values):
     return sorted(set(result))
 
 
+def _path_covers(boundary, path, *, case_sensitive=True):
+    if boundary == "*":
+        return True
+    if not case_sensitive:
+        boundary = boundary.casefold()
+        path = path.casefold()
+    return path == boundary or path.startswith(boundary + "/")
+
+
 def covers(boundaries, paths):
-    return all(any(b == "*" or p == b or p.startswith(b + "/") for b in boundaries) for p in paths)
+    """Check strict case-sensitive scope containment for membership boundaries."""
+    return all(any(_path_covers(b, p, case_sensitive=True) for b in boundaries) for p in paths)
 
 
-def overlap(left, right):
-    return any(covers([a], [b]) or covers([b], [a]) for a in left for b in right)
+def overlap(left, right, *, case_sensitive=None):
+    """Detect scope overlaps; case-insensitive by default on Windows and case-sensitive on POSIX."""
+    if case_sensitive is None:
+        case_sensitive = os.name != "nt"
+    return any(
+        _path_covers(a, b, case_sensitive=case_sensitive)
+        or _path_covers(b, a, case_sensitive=case_sensitive)
+        for a in left
+        for b in right
+    )
 
 
 def duration(seconds):
