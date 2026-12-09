@@ -218,11 +218,12 @@ class TeamService(AutomationService):
         target = team["agents"].get(recipient)
         if not target or target["status"] != "confirmed" or target["owner"] not in self.space(space_id)["members"]:
             raise Denied("Unknown or unconfirmed recipient")
+        normalized_key = text_value(business_key, "business key")
         inputs = self._work_inputs(feature_key, title, scope, acceptance, "develop")
         inputs.update(sender=self.identity.agent_id, recipient=recipient,
-                      business_key=text_value(business_key, "business key"))
+                      business_key=normalized_key)
         for message in team["messages"]:
-            if message.get("business_key") == business_key and message["sender"] == self.identity.agent_id:
+            if message.get("business_key") == normalized_key and message["sender"] == self.identity.agent_id:
                 if message["input_digest"] != digest(inputs):
                     raise Conflict("Message key reused with different content")
                 return dict(message, record=self._sync_team(team))
