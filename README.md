@@ -410,6 +410,8 @@ python -m pytest -v tests
 
 `pyproject.toml` configures `pythonpath = ["packages/shared-contracts", "packages/local-execution"]`, so a clean clone runs directly against the repository packages without requiring an editable install first.
 
+> **Windows `TEMP`/`TMP` note:** On Windows, deep `TEMP`/`TMP` paths can cause `pip` offline packaging checks (`test_isolated_offline_pip_installs`) to fail with `WinError 206` in `pip`'s temporary wheel build cache. Set process-local `TEMP` and `TMP` to a short directory (or enable OS long paths) before running those checks if encountered.
+
 ### Packaging & Environment Boundaries
 
 The test suite and [CI workflow](.github/workflows/ci.yml) (which runs on `ubuntu-latest` and `windows-latest` across Python `3.12`/`3.13` and Node.js `22`) distinguish four distinct verification targets:
