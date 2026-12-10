@@ -294,8 +294,6 @@ def prepare(destination, host, port=8765, openssl="openssl"):
     (client / "harness-entry.yaml").touch(mode=0o600)
     (client / "harness-entry.yaml").write_text("- " + json.dumps(entry) + "\n", encoding="utf-8")
     shutil.copyfile(root / "server-cert.pem", client / "host-cert.pem")
-    source = Path(__file__).with_name("remote_probe.cjs")
-    shutil.copyfile(source, client / "probe.cjs")
     (client / "Start-Harness.ps1").write_text(
         'param([Parameter(Mandatory=$true)][string]$HarnessExecutable, [string[]]$HarnessArguments)\n'
         '$ErrorActionPreference = "Stop"\n'

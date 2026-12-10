@@ -17,6 +17,3 @@ ak-local = "agent_knowledge_local.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["agent_knowledge_local*"]
-
-[tool.setuptools.package-data]
-agent_knowledge_local = ["remote_probe.cjs"]
