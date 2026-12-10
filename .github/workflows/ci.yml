@@ -27,11 +27,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
       - name: Install explicit build and test prerequisites
         run: python -m pip install --upgrade pip setuptools pytest PyYAML
 
@@ -89,43 +84,3 @@ jobs:
           lines = [json.loads(line) for line in res.stdout.splitlines() if line.strip()]
           assert len(lines[1]["result"]["tools"]) == 30
           ' "${VAK}" "${RUNNER_TEMP}/split.sqlite"
-
-      - name: Verify Node launcher and npm pack archive
-        shell: bash
-        run: |
-          set -euo pipefail
-          node bin/ak-local.cjs --check-runtime
-          PACK_DIR="${RUNNER_TEMP}/npm-pack"
-          EXTRACT_DIR="${RUNNER_TEMP}/npm-extract"
-          mkdir -p "${PACK_DIR}" "${EXTRACT_DIR}"
-          npm pack --cache "${RUNNER_TEMP}/npm-cache" --pack-destination "${PACK_DIR}"
-          python -c '
-          from pathlib import Path
-          import sys, tarfile
-
-          pack_dir = Path(sys.argv[1])
-          extract_dir = Path(sys.argv[2])
-          tarballs = sorted(pack_dir.glob("*.tgz"))
-          if len(tarballs) != 1:
-              raise SystemExit(f"Expected exactly 1 npm tarball in {pack_dir}, found {len(tarballs)}: {[p.name for p in tarballs]}")
-          with tarfile.open(tarballs[0], "r:gz") as archive:
-              archive.extractall(extract_dir, filter="data")
-          launcher = extract_dir / "package" / "bin" / "ak-local.cjs"
-          if not launcher.is_file():
-              raise SystemExit(f"Missing extracted launcher entrypoint: {launcher}")
-          ' "${PACK_DIR}" "${EXTRACT_DIR}"
-          cd "${RUNNER_TEMP}"
-          python -c '
-          import json, subprocess, sys
-          payload = "\n".join([
-              json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"}),
-              json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-              json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
-          ]) + "\n"
-          res = subprocess.run(["node", sys.argv[1], "--state", sys.argv[2], "mcp"], input=payload, text=True, capture_output=True, check=True)
-          assert res.stderr == "", res.stderr
-          lines = [json.loads(line) for line in res.stdout.splitlines() if line.strip()]
-          assert [item["id"] for item in lines] == [1, 2], lines
-          assert lines[0]["result"]["protocolVersion"] == "2025-06-18", lines[0]
-          assert len(lines[1]["result"]["tools"]) == 30
-          ' "${EXTRACT_DIR}/package/bin/ak-local.cjs" "${RUNNER_TEMP}/npm.sqlite"

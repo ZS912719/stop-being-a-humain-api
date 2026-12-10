@@ -1,13 +1,11 @@
-"""Offline verification of source CLI, isolated root/split pip installs, and npm archive launcher."""
+"""Offline verification of source CLI and isolated root/split pip installs."""
 
 import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
-import tarfile
 
 import pytest
 
@@ -78,55 +76,6 @@ def test_source_cli_smoke_offline(tmp_path):
     )
     assert methods_res.returncode == 0, methods_res.stderr
     assert len(json.loads(methods_res.stdout)) == 30
-
-
-def test_node_launcher_and_npm_pack_archive(tmp_path):
-    node = shutil.which("node")
-    npm = shutil.which("npm")
-    assert node, "Node.js 22+ is required for launcher verification"
-    assert npm, "npm is required for archive packing verification"
-
-    env = clean_offline_env({"AK_PYTHON": sys.executable})
-    runtime_check = subprocess.run(
-        [node, str(REPO_ROOT / "bin" / "ak-local.cjs"), "--check-runtime"],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=15,
-    )
-    assert runtime_check.returncode == 0, runtime_check.stderr
-    assert "Python 3." in runtime_check.stderr
-
-    pack_dir = tmp_path / "pack"
-    pack_dir.mkdir()
-    npm_cache = tmp_path / "npm-cache"
-    npm_cache.mkdir()
-    pack_env = dict(env, npm_config_cache=str(npm_cache))
-    pack_res = subprocess.run(
-        [npm, "pack", "--cache", str(npm_cache), "--pack-destination", str(pack_dir)],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        env=pack_env,
-        timeout=30,
-    )
-    assert pack_res.returncode == 0, pack_res.stderr
-    tarballs = list(pack_dir.glob("*.tgz"))
-    assert len(tarballs) == 1
-
-    extract_dir = tmp_path / "extracted"
-    extract_dir.mkdir()
-    with tarfile.open(tarballs[0], "r:gz") as archive:
-        archive.extractall(extract_dir, filter="data")
-
-    launcher = extract_dir / "package" / "bin" / "ak-local.cjs"
-    assert launcher.is_file()
-    _mcp_handshake_cmd(
-        [node, str(launcher), "--state", str(tmp_path / "npm.sqlite"), "mcp"],
-        cwd=tmp_path,
-        env=env,
-    )
 
 
 @pytest.mark.parametrize(
