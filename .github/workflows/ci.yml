@@ -99,8 +99,21 @@ jobs:
           EXTRACT_DIR="${RUNNER_TEMP}/npm-extract"
           mkdir -p "${PACK_DIR}" "${EXTRACT_DIR}"
           npm pack --cache "${RUNNER_TEMP}/npm-cache" --pack-destination "${PACK_DIR}"
-          TARBALL=$(ls "${PACK_DIR}"/*.tgz | head -n 1)
-          tar -xzf "${TARBALL}" -C "${EXTRACT_DIR}"
+          python -c '
+          from pathlib import Path
+          import sys, tarfile
+
+          pack_dir = Path(sys.argv[1])
+          extract_dir = Path(sys.argv[2])
+          tarballs = sorted(pack_dir.glob("*.tgz"))
+          if len(tarballs) != 1:
+              raise SystemExit(f"Expected exactly 1 npm tarball in {pack_dir}, found {len(tarballs)}: {[p.name for p in tarballs]}")
+          with tarfile.open(tarballs[0], "r:gz") as archive:
+              archive.extractall(extract_dir, filter="data")
+          launcher = extract_dir / "package" / "bin" / "ak-local.cjs"
+          if not launcher.is_file():
+              raise SystemExit(f"Missing extracted launcher entrypoint: {launcher}")
+          ' "${PACK_DIR}" "${EXTRACT_DIR}"
           cd "${RUNNER_TEMP}"
           python -c '
           import json, subprocess, sys
@@ -112,5 +125,7 @@ jobs:
           res = subprocess.run(["node", sys.argv[1], "--state", sys.argv[2], "mcp"], input=payload, text=True, capture_output=True, check=True)
           assert res.stderr == "", res.stderr
           lines = [json.loads(line) for line in res.stdout.splitlines() if line.strip()]
+          assert [item["id"] for item in lines] == [1, 2], lines
+          assert lines[0]["result"]["protocolVersion"] == "2025-06-18", lines[0]
           assert len(lines[1]["result"]["tools"]) == 30
           ' "${EXTRACT_DIR}/package/bin/ak-local.cjs" "${RUNNER_TEMP}/npm.sqlite"
