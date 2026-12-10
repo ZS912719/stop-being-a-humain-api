@@ -1,6 +1,6 @@
 # Local advisory revision loop
 
-New `ak-coordinate start` deployments use the [SQLite mailbox scheduler](mailboxes.md), which
+New `ak-local coordinate start` deployments use the [SQLite mailbox scheduler](mailboxes.md), which
 extends the workflow rules below. Use its `step`, resident `run`, `stop`, `cancel` and `resume`
 commands for new runs. The file-state instructions below remain applicable to legacy `run.json`
 runs only; existing histories are not migrated or overwritten.
@@ -92,7 +92,7 @@ Configure **both CLI surfaces**, not just Desktop/IDE, with the same stdio MCP c
   "mcpServers": {
     "revision-knowledge": {
       "command": "ABSOLUTE_PYTHON_EXECUTABLE",
-      "args": ["-m", "agent_knowledge", "--state", "ABSOLUTE_SESSION_STATE", "mcp"],
+      "args": ["-m", "agent_knowledge_local", "--state", "ABSOLUTE_SESSION_STATE", "mcp"],
       "cwd": "ABSOLUTE_APPLICATION_CHECKOUT",
       "env": {"AK_DATABASE_URL": "ABSOLUTE_SESSION_STATE"}
     }
@@ -100,7 +100,7 @@ Configure **both CLI surfaces**, not just Desktop/IDE, with the same stdio MCP c
 }
 ```
 
-Alternatively use the installed `ak` npm launcher and `AK_PYTHON`, as in the local-team fixture.
+Alternatively invoke the installed `ak-local` console script directly (or `python -m agent_knowledge_local`).
 Pin both `--state` and `AK_DATABASE_URL` so inherited database configuration cannot redirect MCP.
 For Harness, create a dedicated profile based on its shipped headless profile; configure its model
 and MCP client/manager using that installed version's schema and plugin instructions. Select it
@@ -139,10 +139,7 @@ absolute for durable runs. Example `loop.json`, with deployment-specific values 
 }
 ```
 
-Use a fresh session destination. `scripts/setup_local_team.py` can capture the pinned source
-without `--publish-seed`; the seed and audit proposals then remain pending and the accepted
-baseline is empty. This avoids publishing anything for a smoke test. Do not point this test at an
-existing historical state database. `source` binds the actual Git checkout, while client cwd can
+Use a fresh session destination created via `ak-local --state ... call create_space --input examples/create-space.json` (upstream helper `scripts/setup_local_team.py` is not shipped in this standalone extraction) so seed and audit proposals remain pending and the accepted baseline stays empty. This avoids publishing anything for a smoke test. Do not point this test at an existing historical state database. `source` binds the actual Git checkout, while client cwd can
 be the independent exported snapshot. Read-only task instructions are cooperative policy,
 not an OS sandbox: configure client permissions appropriately. Same-account code can still
 read files or invoke operator commands; there is no adversarial isolation guarantee.
@@ -152,14 +149,14 @@ read files or invoke operator commands; there is no adversarial isolation guaran
 Run from the installed package environment or application checkout:
 
 ```powershell
-python -m agent_knowledge.coordinator preflight --config .local/loop.json
-python -m agent_knowledge.coordinator start --config .local/loop.json --run-dir .local/loop-run
-python -m agent_knowledge.coordinator status --run-dir .local/loop-run
-python -m agent_knowledge.coordinator stop --run-dir .local/loop-run
-python -m agent_knowledge.coordinator resume --run-dir .local/loop-run
+python -m agent_knowledge_local.coordinator preflight --config .local/loop.json
+python -m agent_knowledge_local.coordinator start --config .local/loop.json --run-dir .local/loop-run
+python -m agent_knowledge_local.coordinator status --run-dir .local/loop-run
+python -m agent_knowledge_local.coordinator stop --run-dir .local/loop-run
+python -m agent_knowledge_local.coordinator resume --run-dir .local/loop-run
 ```
 
-Python installation also exposes `ak-coordinate` with the same arguments. Start refuses existing
+Python installation also exposes `ak-local coordinate` with the same arguments. Start refuses existing
 run directories. Failed CLI preflight leaves `blocked_preflight`, configuration, baseline and
 checks in the new run directory; resume rechecks the CLI. Remove `STOP` deliberately before
 resuming a stopped run. The running process checks STOP about every 0.2 seconds and terminates

@@ -5,11 +5,10 @@ Legacy run mailboxes remain readable, but MCP mutations now require an approved 
 lease. Managed projects can opt into [unattended local scheduling](unattended-settings.md) from
 the plugin's local settings GUI. Pause/cancel old runs before enabling managed collaboration;
 upgrading a running model session without migration may deny its writes.
-The current MCP tool list contains 28 tools; the 19-tool counts below describe the earlier adapter
-release. Logical team agent IDs and functional roles are separate from legacy client-kind routing.
+`ak-local mcp` (`LocalExecutionMcpClient`) exposes 30 tools (28 local knowledge/team/mailbox tools plus `list_execution_receipts` and `get_execution_receipt`); any 19-tool references below describe the earlier adapter release. Logical team agent IDs and functional roles are separate from legacy client-kind routing.
 
 The SQLite scheduler extends `Coordinator`'s candidate verification, feedback, bounded revisions
-and baseline rules. New `ak-coordinate start` runs also use this implementation. Legacy `run.json`
+and baseline rules. New `ak-local coordinate start` runs also use this implementation. Legacy `run.json`
 runs remain recoverable by the legacy command; they are not imported or duplicated. Never run
 two deployments against the same source task. No HTTP, brokers, UI automation or startup service
 is installed. Python 3.12+, Git, and compatible standalone provider CLIs are required.
@@ -66,18 +65,18 @@ and are never persisted as configuration values. Environment is otherwise inheri
 variables block execution; no credential dump is recorded. Never put secrets in tasks or argv.
 
 ```powershell
-python -m agent_knowledge.scheduler preflight --config .local/mailbox-config.json
-python -m agent_knowledge.scheduler create --config .local/mailbox-config.json --run-dir .local/mailbox-run
-python -m agent_knowledge.scheduler step --run-dir .local/mailbox-run --dry-run
-python -m agent_knowledge.scheduler step --run-dir .local/mailbox-run
-python -m agent_knowledge.scheduler run --run-dir .local/mailbox-run
-python -m agent_knowledge.scheduler status --run-dir .local/mailbox-run
-python -m agent_knowledge.scheduler stop --run-dir .local/mailbox-run
-python -m agent_knowledge.scheduler resume --run-dir .local/mailbox-run
-python -m agent_knowledge.scheduler cancel --run-dir .local/mailbox-run
+python -m agent_knowledge_local.scheduler preflight --config .local/mailbox-config.json
+python -m agent_knowledge_local.scheduler create --config .local/mailbox-config.json --run-dir .local/mailbox-run
+python -m agent_knowledge_local.scheduler step --run-dir .local/mailbox-run --dry-run
+python -m agent_knowledge_local.scheduler step --run-dir .local/mailbox-run
+python -m agent_knowledge_local.scheduler run --run-dir .local/mailbox-run
+python -m agent_knowledge_local.scheduler status --run-dir .local/mailbox-run
+python -m agent_knowledge_local.scheduler stop --run-dir .local/mailbox-run
+python -m agent_knowledge_local.scheduler resume --run-dir .local/mailbox-run
+python -m agent_knowledge_local.scheduler cancel --run-dir .local/mailbox-run
 ```
 
-Installation also provides `ak-schedule`. `create` never calls a model and refuses an existing
+Installation also provides `ak-local schedule` with the same subcommands. `create` never calls a model and refuses an existing
 directory. `step` executes at most one instruction, including reconciliation-only recovery.
 `--dry-run` reads state without claiming, changing records, preflighting, or calling models.
 `run` and `resume` stay resident while idle, with ordinary program polling and no model calls.
@@ -152,8 +151,7 @@ Either workflow phase accepts any of `deepseek`, `antigravity`, `codex`, `claude
 `config.author.kind` and `config.reviewer.kind`; old runs retain their routing and schema. A run
 still has two serial phases, not four concurrent workers. Replace placeholders in the
 [Codex/Claude example](../examples/mailbox-codex-claude.json) and provision its space first.
-Update the installed MCP backend and refresh tool discovery in each client; the new server lists
-19 tools. Existing client tool caches and separately installed old package copies do not update
+Update the installed MCP backend and refresh tool discovery in each client; `ak-local mcp` lists 30 tools (`LocalExecutionMcpClient`, compared to 19 tools in the earlier adapter release). Existing client tool caches and separately installed old package copies do not update
 automatically when this checkout changes.
 
 | Kind | Foreground invocation | Prompt |
@@ -190,16 +188,15 @@ References: [Codex non-interactive mode](https://learn.chatgpt.com/docs/non-inte
 [Claude Code programmatic use](https://code.claude.com/docs/en/headless), and
 [Claude CLI reference](https://code.claude.com/docs/en/cli-reference). Installed help must also pass.
 
+Use `ak-local schedule preflight` to verify configured client help/version locally without calling a model:
+
 ```powershell
-python scripts/check_clients.py --config .local/client-probe.json --destination .local/client-help
-python scripts/check_clients.py --config .local/client-probe.json --destination .local/client-marker --invoke --timeout 45
+ak-local schedule preflight --config .local/mailbox-config.json
 ```
 
-Probe input is `{"clients":{"codex":{"kind":"codex","command":["codex"],"cwd":"YOUR_ISOLATED_WORKSPACE"}}}`.
-Each destination must be new. Default behavior checks help/version only. `--invoke` permits at
-most one marker call per compatible client, with no retry. Only assistant/final output confirms
-the marker, not an echoed prompt. A marker response proves model connectivity only, not MCP
-permissions or a completed mailbox workflow. Protect the redacted local receipts with OS permissions.
+*(Note: standalone probe helper scripts from upstream `scripts/` are not shipped in this extraction; the local regression suite uses isolated Python stub processes under `tests/`.)*
+
+Preflight checks help/version only; it does not prove model connectivity, MCP permissions, or a completed mailbox workflow. Protect redacted local scheduler receipts with OS permissions.
 
 ## Path toward cross-machine collaboration
 

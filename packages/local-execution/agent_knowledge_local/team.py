@@ -51,12 +51,30 @@ def scope_value(values):
     return sorted(set(result))
 
 
+def _path_covers(boundary, path, *, case_sensitive=True):
+    if boundary == "*":
+        return True
+    if not case_sensitive:
+        boundary = boundary.casefold()
+        path = path.casefold()
+    return path == boundary or path.startswith(boundary + "/")
+
+
 def covers(boundaries, paths):
-    return all(any(b == "*" or p == b or p.startswith(b + "/") for b in boundaries) for p in paths)
+    """Check strict case-sensitive scope containment for membership boundaries."""
+    return all(any(_path_covers(b, p, case_sensitive=True) for b in boundaries) for p in paths)
 
 
-def overlap(left, right):
-    return any(covers([a], [b]) or covers([b], [a]) for a in left for b in right)
+def overlap(left, right, *, case_sensitive=None):
+    """Detect scope overlaps; case-insensitive by default on Windows and case-sensitive on POSIX."""
+    if case_sensitive is None:
+        case_sensitive = os.name != "nt"
+    return any(
+        _path_covers(a, b, case_sensitive=case_sensitive)
+        or _path_covers(b, a, case_sensitive=case_sensitive)
+        for a in left
+        for b in right
+    )
 
 
 def duration(seconds):
@@ -200,11 +218,12 @@ class TeamService(AutomationService):
         target = team["agents"].get(recipient)
         if not target or target["status"] != "confirmed" or target["owner"] not in self.space(space_id)["members"]:
             raise Denied("Unknown or unconfirmed recipient")
+        normalized_key = text_value(business_key, "business key")
         inputs = self._work_inputs(feature_key, title, scope, acceptance, "develop")
         inputs.update(sender=self.identity.agent_id, recipient=recipient,
-                      business_key=text_value(business_key, "business key"))
+                      business_key=normalized_key)
         for message in team["messages"]:
-            if message.get("business_key") == business_key and message["sender"] == self.identity.agent_id:
+            if message.get("business_key") == normalized_key and message["sender"] == self.identity.agent_id:
                 if message["input_digest"] != digest(inputs):
                     raise Conflict("Message key reused with different content")
                 return dict(message, record=self._sync_team(team))

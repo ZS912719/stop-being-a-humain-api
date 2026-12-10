@@ -2,7 +2,7 @@
 
 The `local-execution` subpackage (`packages/local-execution`, distribution `agent-knowledge-local`) and `shared-contracts` (`packages/shared-contracts`, distribution `agent-knowledge-contracts`) isolate all local agent execution, code-writing workspace boundaries, SQLite mailboxes, foreground provider adapters, legacy local knowledge mode, and human reconciliation from `github-collaboration`.
 
-Authoritative architecture boundaries are defined in [the two-plugin architecture specification](two-plugin-architecture.md) and [Decision 0002](decisions/0002-two-plugin-architecture.md).
+Architecture and trust boundaries for this standalone extraction are documented in [design and trust boundaries](design.md) (derived from the upstream two-plugin split).
 
 ---
 
@@ -15,7 +15,7 @@ python -m pip install --no-build-isolation --no-deps ./packages/shared-contracts
 ak-local --help
 ```
 
-Or run directly from a repository checkout / npm archive via `ak-local` (`bin/ak-local.cjs`) or `python -m agent_knowledge_local`:
+Or run directly from an installed console script (`ak-local`) or a repository checkout (`python -m agent_knowledge_local`):
 
 ```powershell
 ak-local --state .local/state.sqlite mcp
@@ -54,7 +54,7 @@ Supported provider adapters (`codex`, `claude`, `deepseek`, `antigravity`, `open
 
 Enforcement rules:
 - **Pre-launch checks**: Verifies `execution-request` (`1.0`), `approval_mode`, `client_kind`, workspace existence, Git `base_commit` match (when `.git` exists), and checks that no unresolved `uncertain_execution` receipt exists for the same `request_id` or `(repository, issue_number)`.
-- **Post-run write-boundary audit**: Snapshots relative paths and SHA-256 hashes before and after execution. Any modification in `read_only` mode or outside `allowed_paths` in `scoped_write` mode marks the receipt `failed` with `requires_human_reconciliation: true` (preserving workspace state without destructive auto-revert).
+- **Post-run write-boundary & Git metadata audit**: Snapshots relative workspace paths and SHA-256 hashes before and after execution, and also audits security-relevant Git metadata (`config`, `config.worktree`, `HEAD`, `packed-refs`, `commondir`, `refs/**`, `hooks/**`, `info/**`, plus worktree `.git` pointer/gitdir/commondir and staged index entries via `git ls-files --stage -z` while ignoring benign `git status` stat-cache refreshes). Any workspace modification in `read_only` mode, outside `allowed_paths` in `scoped_write` mode, or any Git metadata mutation in either mode marks the receipt `failed` with `requires_human_reconciliation: true` and `replay_permitted: false` (preserving workspace and Git state as evidence without silent auto-revert).
 - **Receipts & offline handoff**: Every run persists an immutable `execution-receipt` (`1.0`) in SQLite and optionally writes redacted JSON files to `--handoff-dir`, or exports them later via:
 
 ```powershell
@@ -99,16 +99,16 @@ ak-local legacy migrate --source .local/state.sqlite --destination .local/migrat
 
 - `legacy inspect` opens SQLite strictly with `?mode=ro` and never writes bytes or creates WAL/SHM sidecars.
 - `legacy migrate` requires a non-existent destination, copies records/events verbatim without altering or restarting unfinished runs, and writes `<destination>.migration-manifest.json`.
-- **Deprecation policy**: Legacy entry points `ak`, `ak-coordinate`, and `ak-schedule` remain functional wrappers in `0.2.0` emitting `DeprecationWarning` pointing to `ak-local`, with removal scheduled for `1.0.0`.
+- **CLI entry points**: This standalone distribution ships `ak-local` (with `ak-local schedule` and `ak-local coordinate` subcommands) and does not bundle legacy upstream `ak`, `ak-coordinate`, or `ak-schedule` wrapper scripts.
 
 ---
 
 ## 5. Validation summary
 
 ### What this proves
-- Static AST checks verify zero forbidden imports in `packages/shared-contracts/` and zero GitHub/root imports in `packages/local-execution/`.
-- Isolated prefix installation confirms `agent-knowledge-contracts` + `agent-knowledge-local` install offline and expose `ak-local --help` / `ak-local mcp` (30 tools, empty stderr) without `agent_knowledge` or `GH_TOKEN`, including under deep Windows `TEMP`/`TMP` paths.
-- Real stub-agent and real `subprocess.Popen` child tests prove authorized `scoped_write`, out-of-bounds/read-only detection, `base_commit` drift blocking, offline execution/scheduler continuity, simultaneous-start serialized reservation (two-thread barrier race yielding 1 runner launch and 1 `Conflict`), live-attempt preservation across concurrent `ReconcileService.list_pending()`, `export_handoff()`, and unrelated task startup, cross-process owner liveness/death detection, timeout and interruption `uncertain_execution` parking, replay blocking, CLI + Tk GUI reconciliation, and strictly read-only legacy inspection/migration.
+- Static AST checks verify zero forbidden imports in `packages/shared-contracts/` and zero legacy `agent_knowledge` or GitHub imports in `packages/local-execution/`.
+- Isolated prefix offline installation (`pip install --no-build-isolation --no-deps --prefix ...`, requiring `setuptools>=68`) confirms both root and split packages (`agent-knowledge-contracts` + `agent-knowledge-local`) install offline and expose `ak-local --help` and `python -m agent_knowledge_local ... mcp` (30 tools, empty stderr) without any legacy `agent_knowledge` package or `GH_TOKEN`. On Windows, deep `TEMP`/`TMP` paths can fail with `WinError 206` in `pip`'s temporary wheel build cache unless `TEMP`/`TMP` is pointed to a shorter directory (or Windows long paths are enabled).
+- Local stub-agent and real `subprocess.Popen` child tests prove authorized `scoped_write`, out-of-bounds and `read_only` write detection, post-run Git metadata and linked-worktree auditing (`.git/config`, hooks, refs, staged index entries, and benign `git status`), `base_commit` drift blocking, `approval_mode` enforcement, `ProcessNotStarted` handling, timeout `uncertain_execution` parking, pre-modification stop cancellation (`canceled`), two-thread barrier reservation serialization (1 runner launch and 1 `Conflict`), live-attempt preservation across concurrent `ReconcileService.list_pending()` and `ReceiptStore.export_handoff()`, killed-child owner-death orphan materialization for a manually reserved attempt plus `ReconcileService.resolve()` and replay blocking, a bounded stub scheduler round (`Scheduler.step`), OpenCode config generation without database creation, and strictly read-only `inspect_legacy_state()` / `migrate_legacy_state()`.
 
 ### What this does NOT prove
-- Stub-agent tests do not prove real model provider behavior (`codex`/`claude`/`deepseek`/`antigravity`/`opencode`), token billing limits, adversarial OS-level sandboxing within the same user account, or cross-device outage reconciliation (`#12`/`#14`).
+- The shipped offline suite does not prove real model provider behavior, authentication, or billing (`codex`/`claude`/`deepseek`/`antigravity`/`opencode`), adversarial OS-level sandboxing within the same user account, interactive Tk GUI execution or usability (`ak-local configure`), end-to-end CLI `reconcile` subcommand invocations, `KeyboardInterrupt` unwinding recovery, post-modification stop cancellation, concurrent unrelated-task startup during a live attempt, PostgreSQL backends, or cross-device / two-device live execution.

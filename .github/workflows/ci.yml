@@ -1,0 +1,86 @@
+name: Local Plugin CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression-and-packaging:
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.12", "3.13"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install explicit build and test prerequisites
+        run: python -m pip install --upgrade pip setuptools pytest PyYAML
+
+      - name: Run offline regression suite against source checkout
+        env:
+          GH_TOKEN: ""
+          GITHUB_TOKEN: ""
+        run: python -m pytest -v tests -p no:cacheprovider
+
+      - name: Verify isolated root-package offline installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT_VENV="${RUNNER_TEMP}/venv-root"
+          python -m venv "${ROOT_VENV}"
+          if [ -x "${ROOT_VENV}/Scripts/python.exe" ]; then
+            VPY="${ROOT_VENV}/Scripts/python.exe"
+            VAK="${ROOT_VENV}/Scripts/ak-local.exe"
+          else
+            VPY="${ROOT_VENV}/bin/python"
+            VAK="${ROOT_VENV}/bin/ak-local"
+          fi
+          "${VPY}" -m pip install setuptools
+          "${VPY}" -m pip install --no-build-isolation --no-deps .
+          cd "${RUNNER_TEMP}"
+          "${VAK}" --help
+          "${VAK}" --state "${RUNNER_TEMP}/root.sqlite" methods | "${VPY}" -c "import json, sys; assert len(json.load(sys.stdin)) == 30"
+
+      - name: Verify isolated split-package offline installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          SPLIT_VENV="${RUNNER_TEMP}/venv-split"
+          python -m venv "${SPLIT_VENV}"
+          if [ -x "${SPLIT_VENV}/Scripts/python.exe" ]; then
+            VPY="${SPLIT_VENV}/Scripts/python.exe"
+            VAK="${SPLIT_VENV}/Scripts/ak-local.exe"
+          else
+            VPY="${SPLIT_VENV}/bin/python"
+            VAK="${SPLIT_VENV}/bin/ak-local"
+          fi
+          "${VPY}" -m pip install setuptools
+          "${VPY}" -m pip install --no-build-isolation --no-deps ./packages/shared-contracts ./packages/local-execution
+          cd "${RUNNER_TEMP}"
+          "${VAK}" --help
+          "${VPY}" -c '
+          import json, subprocess, sys
+          payload = "\n".join([
+              json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"}),
+              json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+              json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+          ]) + "\n"
+          res = subprocess.run([sys.argv[1], "--state", sys.argv[2], "mcp"], input=payload, text=True, capture_output=True, check=True)
+          assert res.stderr == "", res.stderr
+          lines = [json.loads(line) for line in res.stdout.splitlines() if line.strip()]
+          assert len(lines[1]["result"]["tools"]) == 30
+          ' "${VAK}" "${RUNNER_TEMP}/split.sqlite"

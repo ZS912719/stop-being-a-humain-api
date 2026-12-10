@@ -23,7 +23,7 @@ def _package_roots():
 
 
 def build_config(state, agent_id, server_name="team-knowledge", config_version=2, module="agent_knowledge"):
-    """Return a mergeable MCP fragment for a source checkout, Python install or npm archive."""
+    """Return a mergeable MCP fragment for a source checkout or Python install."""
     for name, value in (("agent_id", agent_id), ("server_name", server_name)):
         if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,100}", value):
             raise KnowledgeError(f"{name} must be a stable alphanumeric routing name")

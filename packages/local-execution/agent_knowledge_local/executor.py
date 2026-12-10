@@ -20,6 +20,8 @@ from .errors import Conflict, Denied, KnowledgeError, ProcessNotStarted
 from .receipts import ReceiptStore, safe_process_identity
 
 APPROVED_MODES = frozenset({"explicit_operator_grant", "managed_schedule_grant"})
+_GIT_METADATA_FILES = frozenset({"config", "config.worktree", "HEAD", "packed-refs", "commondir"})
+_GIT_METADATA_DIRS = frozenset({"refs", "hooks", "info"})
 
 
 def _utc_now():
@@ -64,6 +66,91 @@ def _snapshot_workspace(workspace_path):
             rel = item.relative_to(workspace_path).as_posix()
             raw = item.read_bytes()
             snapshot[rel] = (sha256_hex(raw), len(raw))
+    return snapshot
+
+
+def _resolve_git_locations(workspace_path):
+    dot_git = workspace_path / ".git"
+    if not dot_git.exists():
+        return None
+    if dot_git.is_dir():
+        resolved = dot_git.resolve()
+        return {"dot_git_file": None, "gitdir": resolved, "commondir": resolved}
+    if dot_git.is_file():
+        text = dot_git.read_text(encoding="utf-8", errors="replace").strip()
+        if not text.lower().startswith("gitdir:"):
+            return {"dot_git_file": dot_git, "gitdir": None, "commondir": None}
+        raw_gitdir = text.split(":", 1)[1].strip()
+        if not raw_gitdir:
+            return {"dot_git_file": dot_git, "gitdir": None, "commondir": None}
+        gitdir_candidate = Path(raw_gitdir)
+        if not gitdir_candidate.is_absolute():
+            gitdir_candidate = workspace_path / gitdir_candidate
+        gitdir = gitdir_candidate.resolve()
+        commondir = gitdir
+        commondir_file = gitdir / "commondir"
+        if commondir_file.is_file():
+            raw_common = commondir_file.read_text(encoding="utf-8", errors="replace").strip()
+            if raw_common:
+                common_candidate = Path(raw_common)
+                if not common_candidate.is_absolute():
+                    common_candidate = gitdir / common_candidate
+                commondir = common_candidate.resolve()
+        return {"dot_git_file": dot_git, "gitdir": gitdir, "commondir": commondir}
+    return None
+
+
+def _snapshot_git_dir(root_dir, prefix):
+    snapshot = {}
+    if root_dir is None or not root_dir.is_dir():
+        return snapshot
+    for name in sorted(_GIT_METADATA_FILES):
+        item = root_dir / name
+        if item.is_file():
+            raw = item.read_bytes()
+            snapshot[f"{prefix}/{name}"] = (sha256_hex(raw), len(raw))
+    for subdir in sorted(_GIT_METADATA_DIRS):
+        sub_path = root_dir / subdir
+        if not sub_path.is_dir():
+            continue
+        for item in sub_path.rglob("*"):
+            if item.is_file():
+                rel = item.relative_to(sub_path).as_posix()
+                raw = item.read_bytes()
+                snapshot[f"{prefix}/{subdir}/{rel}"] = (sha256_hex(raw), len(raw))
+    return snapshot
+
+
+def _snapshot_staged_index(workspace_path):
+    """Hash staged index entries while ignoring benign stat-cache refreshes from git status."""
+    result = subprocess.run(
+        ["git", "-C", str(workspace_path), "ls-files", "--stage", "-z"],
+        capture_output=True,
+        timeout=15,
+    )
+    if result.returncode != 0:
+        return {}
+    return {".git/index:staged-entries": (sha256_hex(result.stdout), len(result.stdout))}
+
+
+def _snapshot_git_metadata(workspace_path):
+    """Snapshot security-relevant Git metadata (including worktree gitdir/commondir) using safe relative refs."""
+    locations = _resolve_git_locations(workspace_path)
+    if locations is None:
+        return {}
+    snapshot = {}
+    if locations["dot_git_file"] is not None:
+        raw = locations["dot_git_file"].read_bytes()
+        snapshot[".git"] = (sha256_hex(raw), len(raw))
+    gitdir = locations["gitdir"]
+    commondir = locations["commondir"]
+    if gitdir is not None:
+        if gitdir == commondir:
+            snapshot.update(_snapshot_git_dir(gitdir, ".git"))
+        else:
+            snapshot.update(_snapshot_git_dir(gitdir, ".git/worktree"))
+            snapshot.update(_snapshot_git_dir(commondir, ".git/common"))
+    snapshot.update(_snapshot_staged_index(workspace_path))
     return snapshot
 
 
@@ -169,6 +256,7 @@ class LocalExecutor:
         self.receipts.reserve_attempt(validated, attempt_meta)
         try:
             before = _snapshot_workspace(workspace_path)
+            before_git = _snapshot_git_metadata(workspace_path)
             try:
                 params = inspect.signature(self.runner).parameters
                 kwargs = {}
@@ -182,13 +270,16 @@ class LocalExecutor:
                 requires_human = False
                 summary_text = f"Process failed to start before execution: {error}"
                 after = before
+                after_git = before_git
             except (OSError, KnowledgeError, subprocess.SubprocessError) as error:
                 status = "uncertain_execution"
                 requires_human = True
                 summary_text = f"Uncertain local execution outcome requiring human reconciliation: {error}"
                 after = _snapshot_workspace(workspace_path)
+                after_git = _snapshot_git_metadata(workspace_path)
             else:
                 after = _snapshot_workspace(workspace_path)
+                after_git = _snapshot_git_metadata(workspace_path)
                 reason = result.get("reason")
                 exit_code = result.get("exit_code")
                 changed = sorted(
@@ -196,17 +287,22 @@ class LocalExecutor:
                     for path in set(before) | set(after)
                     if before.get(path) != after.get(path)
                 )
+                git_changed = sorted(
+                    path
+                    for path in set(before_git) | set(after_git)
+                    if before_git.get(path) != after_git.get(path)
+                )
                 if reason == "timeout":
                     status = "uncertain_execution"
                     requires_human = True
                     summary_text = "Execution timed out; outcome is uncertain and requires human reconciliation."
                 elif reason == "stopped":
-                    if changed:
+                    if changed or git_changed:
                         status = "uncertain_execution"
                         requires_human = True
                         summary_text = (
-                            "Execution stopped after modifying workspace files; human reconciliation required: "
-                            + ", ".join(changed)
+                            "Execution stopped after modifying workspace or Git metadata; human reconciliation required: "
+                            + ", ".join(changed + git_changed)
                         )
                     else:
                         status = "canceled"
@@ -217,22 +313,44 @@ class LocalExecutor:
                     requires_human = True
                     summary_text = f"Execution terminated with reason '{reason}'; human reconciliation required."
                 else:
-                    if wb["write_mode"] == "read_only" and changed:
+                    if wb["write_mode"] == "read_only" and (changed or git_changed):
                         status = "failed"
                         requires_human = True
-                        summary_text = (
-                            "Read-only boundary violated; files modified without write permission: "
-                            + ", ".join(changed)
-                        )
+                        if changed and git_changed:
+                            summary_text = (
+                                "Read-only boundary violated; files and Git metadata modified without write permission: "
+                                + ", ".join(changed + git_changed)
+                            )
+                        elif git_changed:
+                            summary_text = (
+                                "Read-only boundary violated; Git metadata modified without write permission: "
+                                + ", ".join(git_changed)
+                            )
+                        else:
+                            summary_text = (
+                                "Read-only boundary violated; files modified without write permission: "
+                                + ", ".join(changed)
+                            )
                     elif wb["write_mode"] == "scoped_write":
                         outside = [path for path in changed if not _path_allowed(path, wb["allowed_paths"])]
-                        if outside:
+                        if outside or git_changed:
                             status = "failed"
                             requires_human = True
-                            summary_text = (
-                                "Scoped-write boundary violated; modified paths outside allowed_paths: "
-                                + ", ".join(outside)
-                            )
+                            if outside and git_changed:
+                                summary_text = (
+                                    "Scoped-write boundary violated; modified paths outside allowed_paths and Git metadata: "
+                                    + ", ".join(outside + git_changed)
+                                )
+                            elif git_changed:
+                                summary_text = (
+                                    "Scoped-write boundary violated; Git metadata modified: "
+                                    + ", ".join(git_changed)
+                                )
+                            else:
+                                summary_text = (
+                                    "Scoped-write boundary violated; modified paths outside allowed_paths: "
+                                    + ", ".join(outside)
+                                )
                         elif exit_code != 0:
                             status = "failed"
                             requires_human = False
@@ -255,6 +373,11 @@ class LocalExecutor:
                 for path in set(before) | set(after)
                 if before.get(path) != after.get(path)
             )
+            git_changed_after = sorted(
+                path
+                for path in set(before_git) | set(after_git)
+                if before_git.get(path) != after_git.get(path)
+            )
             artifacts = []
             for path in changed_after:
                 if path in after:
@@ -271,6 +394,26 @@ class LocalExecutor:
                     artifacts.append(
                         {
                             "kind": "workspace_file_deleted",
+                            "ref": path,
+                            "sha256": f"sha256:{sha256_hex(b'')}",
+                            "byte_length": 0,
+                        }
+                    )
+            for path in git_changed_after:
+                if path in after_git:
+                    file_sha, byte_len = after_git[path]
+                    artifacts.append(
+                        {
+                            "kind": "git_metadata",
+                            "ref": path,
+                            "sha256": f"sha256:{file_sha}",
+                            "byte_length": byte_len,
+                        }
+                    )
+                else:
+                    artifacts.append(
+                        {
+                            "kind": "git_metadata_deleted",
                             "ref": path,
                             "sha256": f"sha256:{sha256_hex(b'')}",
                             "byte_length": 0,

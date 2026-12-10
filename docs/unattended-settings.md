@@ -14,10 +14,10 @@ CLI preflight alone checks provider help/version and does not certify its loaded
 After creating a space and [confirming the agents' roles](team-onboarding.md), run:
 
 ```powershell
-python -m agent_knowledge --state .local/state.sqlite configure --space-id demo
+python -m agent_knowledge_local --state .local/state.sqlite configure --space-id demo
 ```
 
-The npm executable also supports `ak --state .local/state.sqlite configure --space-id demo`.
+The installed `ak-local` CLI also supports `ak-local --state .local/state.sqlite configure --space-id demo`.
 The native window shows the database, project, **Allow unattended local scheduling** checkbox,
 a reason field, Save settings and Reload. A successful save persists the option in the same
 SQLite team aggregate used by the MCP server; no MCP restart is required for this policy change.
@@ -47,9 +47,9 @@ placeholders. Keep the standard client authentication/MCP permissions and argv s
 - Existing task/source/client arguments, round/time limits and optional observed-token threshold.
 
 ```powershell
-python -m agent_knowledge.scheduler preflight --config .local/managed-run.json
-python -m agent_knowledge.scheduler create --config .local/managed-run.json --run-dir .local/managed-run
-python -m agent_knowledge.scheduler run --run-dir .local/managed-run
+python -m agent_knowledge_local.scheduler preflight --config .local/managed-run.json
+python -m agent_knowledge_local.scheduler create --config .local/managed-run.json --run-dir .local/managed-run
+python -m agent_knowledge_local.scheduler run --run-dir .local/managed-run
 ```
 
 `create` is the trusted local operator authorization of the exact file, including participants,
@@ -100,7 +100,7 @@ Read `team_status(space_id)` to obtain `unattended.revision`. Save a local input
 ```
 
 ```powershell
-python -m agent_knowledge --state .local/state.sqlite call configure_unattended --input .local/unattended.json
+python -m agent_knowledge_local --state .local/state.sqlite call configure_unattended --input .local/unattended.json
 ```
 
 `expected` is the current policy revision, not the team's progress version. A false value revokes
