@@ -57,7 +57,6 @@ flowchart LR
 - **Python 3.12+ standard library + SQLite/FTS5**: Zero third-party runtime dependencies; runs completely offline using built-in `sqlite3`, `json`, `hashlib`, and `tkinter` (optional PostgreSQL extra available via `.[postgres]`).
 - **Stdio MCP (`2025-06-18`)**: Universal local transport supported by every modern coding-agent harness without opening network ports or managing background daemons.
 - **Separate Python subpackages (`shared-contracts` + `local-execution`)**: Clean separation between pure v1 contracts/stdio framing (`agent_knowledge_contracts`) and local state/adapters (`agent_knowledge_local`), installable either together from the root or as individual subpackages.
-- **Optional Node.js 22+ launcher (`bin/ak-local.cjs`)**: Provides an `npm` / `node` entry point that locates Python 3.12+ and boots the package cleanly across platforms.
 - **OS workstation locks + compare-and-swap + Git snapshots**: Prevents concurrent preflight/lease races on the same machine while keeping accepted knowledge immutable and auditable.
 
 ---
@@ -68,7 +67,6 @@ flowchart LR
 
 - **Python 3.12+** (with `pip`)
 - **Git** (required for local knowledge repository and workspace snapshot checks)
-- **Node.js 22+** *(optional, only needed if using `bin/ak-local.cjs` / `npm` launcher)*
 
 ### Option 1: CLI Installation
 
@@ -99,15 +97,8 @@ ak-local --help
 ak-local --state .local/state.sqlite methods
 ```
 
-#### Optional Node.js launcher check (from a local clone)
-
-```bash
-node bin/ak-local.cjs --check-runtime
-node bin/ak-local.cjs --help
-```
-
 > [!NOTE]
-> On Windows, configure MCP hosts to launch your real Python executable (`python -m agent_knowledge_local ...`) or `node bin/ak-local.cjs ...` directly rather than a `.cmd` shim, so stdio pipes and process termination work reliably without shell wrapping.
+> On Windows, configure MCP hosts to launch your real Python executable (`python -m agent_knowledge_local ...`) directly rather than a `.cmd` shim, so stdio pipes and process termination work reliably without shell wrapping.
 
 ---
 
@@ -387,10 +378,9 @@ Each connected harness runs with the **same** `--state` database and a **distinc
 
 - `packages/shared-contracts/agent_knowledge_contracts/`: pure Python stdlib v1 schemas, validators, canonical digests, error hierarchy, and stdio MCP framing (`serve_client`).
 - `packages/local-execution/agent_knowledge_local/`: `ak-local` CLI/MCP server, team onboarding/preflight/inbox (`team.py`), provider CLI adapters (`adapters.py`, `opencode.py`), local mailboxes and scheduler (`mailbox.py`, `scheduler.py`, `automation.py`, `coordinator.py`), scoped executor & receipts (`executor.py`, `receipts.py`, `reconcile.py`), Tk operator GUI (`settings.py`), SQLite/Git knowledge store (`store.py`, `service.py`, `knowledge.py`, `backup.py`, `locking.py`), and legacy helpers (`remote.py`, `host.py`, `legacy.py`).
-- `bin/`: optional Node.js 22+ launcher (`ak-local.cjs`, `runtime.cjs`).
 - `examples/`: starter JSON configs for spaces, tasks, execution requests, and multi-client mailboxes.
 - `tests/`: offline regression, packaging, and contract boundary suite (`pytest`).
-- `.github/workflows/ci.yml`: cross-platform CI matrix (`ubuntu-latest`, `windows-latest`) covering source tests, isolated installs, and `npm pack` startup.
+- `.github/workflows/ci.yml`: cross-platform CI matrix (`ubuntu-latest`, `windows-latest`) covering source tests and isolated root/split Python installs.
 - `docs/`: detailed guides for [local execution](docs/local-execution.md), [team onboarding](docs/team-onboarding.md), [mailboxes](docs/mailboxes.md), [unattended settings](docs/unattended-settings.md), [OpenCode](docs/opencode.md), [revision loop](docs/revision-loop.md), [workflow](docs/workflow.md), [design](docs/design.md), and [two-device discovery](docs/two-device-test.md).
 
 ---
@@ -414,14 +404,13 @@ python -m pytest -v tests
 
 ### Packaging & Environment Boundaries
 
-The test suite and [CI workflow](.github/workflows/ci.yml) (which runs on `ubuntu-latest` and `windows-latest` across Python `3.12`/`3.13` and Node.js `22`) distinguish four distinct verification targets:
+The test suite and [CI workflow](.github/workflows/ci.yml) (which runs on `ubuntu-latest` and `windows-latest` across Python `3.12`/`3.13`) distinguish three distinct verification targets:
 
 - **Source checkout (`pytest tests`)**: exercises MCP stdio framing/envelope validation, 30-tool discovery and privilege separation, team onboarding/preflight/case-alias overlap/lease/broadcast contracts, knowledge lifecycle, backup/restore and strictly read-only legacy inspection, `LocalExecutor` write-boundary & Git metadata/worktree auditing, bounded stub scheduler rounds, and static AST import boundaries.
 - **Isolated root-package install (`pip install --no-build-isolation --no-deps .`)**: verifies combined distribution metadata and installed `ak-local` entrypoint startup outside the checkout.
 - **Isolated split-package install (`pip install --no-build-isolation --no-deps ./packages/shared-contracts ./packages/local-execution`)**: verifies independent two-package installation and 30-tool MCP handshake outside the checkout.
-- **Node launcher & `npm pack` archive**: packs the tarball offline, extracts it to an isolated directory, and verifies `node bin/ak-local.cjs` completes `initialize` + `tools/list` (30 tools, empty stderr).
 
 ### Validation Scope
 
-- **What the tests prove**: Local deterministic contracts at the tested commit—offline packaging and startup across source/wheel/npm-archive boundaries, JSON-RPC 2.0 stdio framing and `-32700`/`-32600` error handling, operator-vs-MCP privilege separation, team preflight/lease/idempotency/broadcast invariants (including Windows case-alias overlap while preserving strict `covers` boundaries), post-run workspace and Git metadata/worktree audit enforcement, reconcile-before-replay recovery, and bounded stub scheduler handoff.
+- **What the tests prove**: Local deterministic contracts at the tested commit—offline packaging and startup across source and isolated root/split wheel boundaries, JSON-RPC 2.0 stdio framing and `-32700`/`-32600` error handling, operator-vs-MCP privilege separation, team preflight/lease/idempotency/broadcast invariants (including Windows case-alias overlap while preserving strict `covers` boundaries), post-run workspace and Git metadata/worktree audit enforcement, reconcile-before-replay recovery, and bounded stub scheduler handoff.
 - **What the tests do NOT prove**: Real LLM behavior, provider authentication/billing (`codex`, `claude`, `deepseek`, `antigravity`, `opencode`), OS-level adversarial process isolation under the same user account, complete JSON-RPC/MCP fuzzing, interactive Tk GUI usability, PostgreSQL backends, or live two-device network execution.

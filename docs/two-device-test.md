@@ -8,8 +8,7 @@ is copied or synchronized. The existing stdio transport and local scheduler are 
 
 ## Prepare the host
 
-Requirements: Python 3.12+, Git, and OpenSSL for a 14-day self-signed test certificate. Node.js
-22+ is needed for the handoff probe, not the Python listener. Run from the source checkout:
+Requirements: Python 3.12+, Git, and OpenSSL for a 14-day self-signed test certificate. Run from the source checkout:
 
 ```powershell
 python -m agent_knowledge_local.remote prepare --destination .local/two-device-test --host HOST_IPV4
@@ -78,17 +77,7 @@ Test-NetConnection HOST_IPV4 -Port 8765
 ## Configure Harness on the second device
 
 Transfer `client/`, keeping all files together. This device needs Harness with the MCP client
-plugin; it does not need this application, Python, SQLite or Git. Node.js is needed only to run
-the independent probe:
-
-```powershell
-node ./client/probe.cjs
-```
-
-The probe pins `host-cert.pem`, validates the IP and certificate, initializes MCP, lists the three
-tools, matches `instance_id`, reads the accepted head, performs an empty search and verifies that
-unauthenticated calls and writes are denied. Success prints a JSON receipt without the secret.
-This proves transport access from the device where it ran; it is not a Harness UI/model test.
+plugin; it does not need this application, Python, SQLite or Git.
 
 Completely quit Harness first so that an existing process cannot retain its old TLS trust settings.
 Start it with the supplied certificate added only to that process's trust:
@@ -130,7 +119,7 @@ uses stateless JSON POST responses, without server-push notifications or session
 
 ## Acceptance and cleanup
 
-Record the second device's probe receipt, Harness version and observed tool discovery. First
+Record the second device's Harness version, `server_info` response, and observed tool discovery. First
 stage passes only after Harness on the second device actually shows the remote tools and
 `server_info` identifies the correct host. A host-only test is preparatory evidence, not that pass.
 Model invocation is optional and separate. Investigate failures in this order: host process/IP,

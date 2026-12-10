@@ -15,7 +15,7 @@ python -m pip install --no-build-isolation --no-deps ./packages/shared-contracts
 ak-local --help
 ```
 
-Or run directly from a repository checkout / npm archive via `ak-local` (`bin/ak-local.cjs`) or `python -m agent_knowledge_local`:
+Or run directly from an installed console script (`ak-local`) or a repository checkout (`python -m agent_knowledge_local`):
 
 ```powershell
 ak-local --state .local/state.sqlite mcp
@@ -107,7 +107,7 @@ ak-local legacy migrate --source .local/state.sqlite --destination .local/migrat
 
 ### What this proves
 - Static AST checks verify zero forbidden imports in `packages/shared-contracts/` and zero legacy `agent_knowledge` or GitHub imports in `packages/local-execution/`.
-- Isolated prefix offline installation (`pip install --no-build-isolation --no-deps --prefix ...`, requiring `setuptools>=68`) confirms both root and split packages (`agent-knowledge-contracts` + `agent-knowledge-local`) install offline and expose `ak-local --help` and `ak-local mcp` (30 tools, empty stderr) without any legacy `agent_knowledge` package or `GH_TOKEN`. On Windows, deep `TEMP`/`TMP` paths can fail with `WinError 206` in `pip`'s temporary wheel build cache unless `TEMP`/`TMP` is pointed to a shorter directory (or Windows long paths are enabled).
+- Isolated prefix offline installation (`pip install --no-build-isolation --no-deps --prefix ...`, requiring `setuptools>=68`) confirms both root and split packages (`agent-knowledge-contracts` + `agent-knowledge-local`) install offline and expose `ak-local --help` and `python -m agent_knowledge_local ... mcp` (30 tools, empty stderr) without any legacy `agent_knowledge` package or `GH_TOKEN`. On Windows, deep `TEMP`/`TMP` paths can fail with `WinError 206` in `pip`'s temporary wheel build cache unless `TEMP`/`TMP` is pointed to a shorter directory (or Windows long paths are enabled).
 - Local stub-agent and real `subprocess.Popen` child tests prove authorized `scoped_write`, out-of-bounds and `read_only` write detection, post-run Git metadata and linked-worktree auditing (`.git/config`, hooks, refs, staged index entries, and benign `git status`), `base_commit` drift blocking, `approval_mode` enforcement, `ProcessNotStarted` handling, timeout `uncertain_execution` parking, pre-modification stop cancellation (`canceled`), two-thread barrier reservation serialization (1 runner launch and 1 `Conflict`), live-attempt preservation across concurrent `ReconcileService.list_pending()` and `ReceiptStore.export_handoff()`, killed-child owner-death orphan materialization for a manually reserved attempt plus `ReconcileService.resolve()` and replay blocking, a bounded stub scheduler round (`Scheduler.step`), OpenCode config generation without database creation, and strictly read-only `inspect_legacy_state()` / `migrate_legacy_state()`.
 
 ### What this does NOT prove

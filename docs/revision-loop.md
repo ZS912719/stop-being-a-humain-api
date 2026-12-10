@@ -100,7 +100,7 @@ Configure **both CLI surfaces**, not just Desktop/IDE, with the same stdio MCP c
 }
 ```
 
-Alternatively use the `ak-local` CLI (`node bin/ak-local.cjs`) and `AK_PYTHON`.
+Alternatively invoke the installed `ak-local` console script directly (or `python -m agent_knowledge_local`).
 Pin both `--state` and `AK_DATABASE_URL` so inherited database configuration cannot redirect MCP.
 For Harness, create a dedicated profile based on its shipped headless profile; configure its model
 and MCP client/manager using that installed version's schema and plugin instructions. Select it

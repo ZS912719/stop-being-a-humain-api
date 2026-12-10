@@ -17,7 +17,7 @@ After creating a space and [confirming the agents' roles](team-onboarding.md), r
 python -m agent_knowledge_local --state .local/state.sqlite configure --space-id demo
 ```
 
-The `ak-local` CLI / npm launcher also supports `ak-local --state .local/state.sqlite configure --space-id demo`.
+The installed `ak-local` CLI also supports `ak-local --state .local/state.sqlite configure --space-id demo`.
 The native window shows the database, project, **Allow unattended local scheduling** checkbox,
 a reason field, Save settings and Reload. A successful save persists the option in the same
 SQLite team aggregate used by the MCP server; no MCP restart is required for this policy change.
