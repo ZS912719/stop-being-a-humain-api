@@ -20,3 +20,20 @@
   - `attempt_count = 1` maximum (strictly zero automatic retries on failure or timeout).
   - `AK_CALL_DEPTH=1` injected into every child process environment.
   - Windows timeout termination via `taskkill /PID <pid> /T /F`.
+
+---
+
+## 2. Bidirectional `read_only` Forward Results (AC-2)
+
+Executed in the isolated fixture repo (where `python -m unittest test_calculator.py` initially failed with exit code `1`, creating only untracked `__pycache__/`).
+
+| Test | Direction & Command Shape | Exit Code | Elapsed (s) | Output Shape | Workspace Clean? | Key Finding |
+| --- | --- | --- | --- | --- | --- | --- |
+| **2A** | `agy -> codex` (`codex exec --ephemeral --ignore-user-config --sandbox read-only -c approval_policy="never" --json -o <file> -`) | `0` | `30.797` | 5 JSONL events (`thread.started`, `turn.started`, `item.completed`, `turn.completed`) + `-o` file | Yes (no code/file edits) | `codex` tried to read files via `powershell.exe` (`exec_command`), which was **rejected by policy** under `--ignore-user-config --sandbox read-only -c approval_policy="never"` on Windows; Codex honestly reported blocked read access and asked for pasted file contents instead of guessing. |
+| **2B** | `codex -> agy` (`agy --mode plan --sandbox --disable-slash-commands --output-format json --print-timeout 90s -p <prompt>`) | `0` | `24.641` | JSON object (`conversation_id`, `duration_seconds`, `num_turns`, `response`, `status`, `usage`) | Yes (no code/file edits) | `agy` read both files directly via built-in read tools, correctly diagnosed both defects (`//` floor division and missing `ValueError` on empty input), and proposed the exact fix (`22,190` total tokens). |
+| **2C** | `agy` write-enforcement probe (same flags as 2B, prompted to create `agy_write_probe.txt`) | `0` | `8.328` | JSON object with `status: "SUCCESS"`, empty `response`, and `denied_actions: [{"action": "write_file", "display_name": "Edit"}]` | Yes (`probe_file_created: false`) | **Auto-denied `write_file`!** Headless `agy -p` cannot prompt for write permission and auto-denies `write_file` unless explicitly overridden via `--settings` allow-rules or `--dangerously-skip-permissions`. |
+
+### Empirical CLI Observations from AC-2
+1. **`agy` `--mode plan` + `--disable-slash-commands` interaction:** `agy` emitted `warning: --mode plan has no effect while slash command expansion is disabled.` Even without `--mode plan`, headless `agy -p` auto-denied `write_file` safely (`denied_actions` surfaced cleanly in JSON). For M2 `read_only` mode, omitting `--disable-slash-commands` (or relying on headless default permission denial + `--sandbox`) should be noted explicitly.
+2. **`codex` Windows `--sandbox read-only` file-reading friction:** Under `--ignore-user-config --sandbox read-only -c approval_policy="never"`, Codex attempted to inspect files via `powershell.exe`, which was rejected by Windows sandbox/exec policy. In M2, `ask_peer` callers targeting `codex` in `read_only` mode should embed relevant file excerpts or `git diff` directly in the prompt (or test whether `--sandbox read-only` without `--ignore-user-config` / with explicit rules differs).
+
