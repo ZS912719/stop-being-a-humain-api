@@ -89,3 +89,38 @@
   - `write`: human-approved `ak-local approve` run using configured write args (e.g., `--mode accept-edits` or operator-configured `--settings`).
 - **Forbidden Flag Deny-List & Cleanup:** Reject session-attach/bypass switches (`--resume`, `--continue`, `-c`, `-r`, `--conversation`, `--fork-session`, `--remote`, `--remote-agent`, `--remote-control`, `--cloud`, `--bg`, `--background`, `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-bypass-hook-trust`, `--approve-for-me`, `--trust`, `resume`, `fork`, `review`). On Windows timeout/cancel, terminate with `taskkill /PID <pid> /T /F`.
 
+---
+
+## 3. Frozen M2 Exact Deletion & Retention Inventory (AC-3)
+
+Cross-checked against tracked files on baseline `c436e6e760e4fd4eb8e01cb5feb0c06172e09127`.
+
+### 3.1 Files & Packages to Delete in M2.2 (`#31`)
+- **Legacy `packages/local-execution/agent_knowledge_local/` modules (20 files):**
+  - `automation.py`, `backup.py`, `client.py`, `coordinator.py`, `executor.py`, `feedback.py`, `host.py`, `knowledge.py`, `legacy.py`, `locking.py`, `mailbox.py`, `opencode.py`, `receipts.py`, `reconcile.py`, `remote.py`, `scheduler.py`, `service.py`, `settings.py`, `store.py`, `team.py`
+  - (Also remove `packages/local-execution/pyproject.toml` and `packages/local-execution/` wrapper once collapsed into the single root package layout, unless retaining the package directory; collapsing `packages/shared-contracts/` + `packages/local-execution/` into a single root `agent_knowledge_local/` package eliminates split-wheel packaging overhead.)
+- **Redundant `packages/shared-contracts/` package (6 files):**
+  - `packages/shared-contracts/pyproject.toml`
+  - `packages/shared-contracts/agent_knowledge_contracts/{__init__,contracts,digest,errors,mcp}.py` (inline the 95-line stdio MCP 2025-06-18 framer directly into `agent_knowledge_local/mcp.py`).
+- **Legacy guides in `docs/` (9 files):**
+  - `docs/design.md`, `docs/local-execution.md`, `docs/mailboxes.md`, `docs/opencode.md`, `docs/revision-loop.md`, `docs/team-onboarding.md`, `docs/two-device-test.md`, `docs/unattended-settings.md`, `docs/workflow.md`
+- **Legacy config examples in `examples/` (8 files):**
+  - `examples/create-space.json`, `examples/local-client-stub.json`, `examples/local-execution-request.json`, `examples/mailbox-codex-claude.json`, `examples/mailbox-config.json`, `examples/mailbox-managed.json`, `examples/mailbox-opencode.json`, `examples/start-task.json`
+- **Legacy test suites in `tests/` (4 files):**
+  - `tests/test_executor_and_recovery.py`, `tests/test_knowledge_and_tasks.py`, `tests/test_scheduler_and_contracts.py`, `tests/test_team_collaboration.py`
+
+### 3.2 Files Retained & Target M2 Layout
+- **Retained untouched / aligned:** `LICENSE`, `.gitignore`, `pyproject.toml` (single `agent-knowledge-local` package, `ak-local` script, zero runtime dependencies), `.github/workflows/ci.yml` (aligned to single-package install + offline pytest), `README.md` (updated at M2.3 milestone), `docs/prompts/` (historical prompt records), `docs/validation/` (M1 validation records). Untracked local files (`.specstory/`, `AI_LOG.md`, `docs/audits/`) remain untouched.
+- **Target M2 source & test layout (~500–800 clean stdlib lines total):**
+  - `agent_knowledge_local/{__init__,__main__,errors,mcp,ledger,peers,runner,bridge,cli}.py`
+  - `examples/peers.json`
+  - `tests/{conftest,test_mcp_transport,test_peer_bridge,test_packaging_and_cli}.py`
+
+---
+
+## 4. Validation Boundaries
+
+- **What M1.3 proves:** Complete traceability from M1.1/M1.2 measured Windows evidence to the frozen 3-tool Peer-Bridge MCP contract, SQLite `calls` ledger schema, single-line operator CLI, and exact file-by-file M2 deletion/retention manifest.
+- **What M1.3 does not prove:** Runtime correctness, packaging, or test pass of the M2 implementation itself (covered later in M2 `#30`–`#32`).
+
+
