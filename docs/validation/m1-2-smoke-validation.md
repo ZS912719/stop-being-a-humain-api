@@ -37,3 +37,28 @@ Executed in the isolated fixture repo (where `python -m unittest test_calculator
 1. **`agy` `--mode plan` + `--disable-slash-commands` interaction:** `agy` emitted `warning: --mode plan has no effect while slash command expansion is disabled.` Even without `--mode plan`, headless `agy -p` auto-denied `write_file` safely (`denied_actions` surfaced cleanly in JSON). For M2 `read_only` mode, omitting `--disable-slash-commands` (or relying on headless default permission denial + `--sandbox`) should be noted explicitly.
 2. **`codex` Windows `--sandbox read-only` file-reading friction:** Under `--ignore-user-config --sandbox read-only -c approval_policy="never"`, Codex attempted to inspect files via `powershell.exe`, which was rejected by Windows sandbox/exec policy. In M2, `ask_peer` callers targeting `codex` in `read_only` mode should embed relevant file excerpts or `git diff` directly in the prompt (or test whether `--sandbox read-only` without `--ignore-user-config` / with explicit rules differs).
 
+---
+
+## 3. Human-Gated `write` Forward Results (AC-3)
+
+Tested against a minimal SQLite `calls` ledger enforcing `awaiting_approval` -> `running` (`attempt_count <= 1`, zero automatic retries):
+
+### 3.1 Pre-Approval Gate Verification (`call-56b3f936`)
+- Inserted `write` call (`peer_id="codex"`) into SQLite `calls` with `status="awaiting_approval"`, `attempt_count=0`.
+- Verified zero child processes launched and isolated `smoke-repo` `git status --porcelain` remained empty (`""`).
+
+### 3.2 Approved Execution Run 1 — `--ignore-user-config` Root Cause (`call-56b3f936`)
+- Transitioned `awaiting_approval -> running` (`attempt_count=1`), executed `codex exec --ephemeral --ignore-user-config --sandbox workspace-write -c approval_policy="never" --json -o <file> -`.
+- **Result (`19.797s`, exit `0`):** Codex reported read/write policy rejection, left `git status --porcelain` empty, and `python -m unittest test_calculator.py` stayed failing (`unittest_rc=1`).
+- **Root cause identified:** `--ignore-user-config` strips `[windows] sandbox = "elevated"` from user `config.toml`, causing Codex's Windows sandbox fallback to reject `powershell.exe` `CreateProcess`.
+
+### 3.3 Approved Execution Run 2 — Retaining Windows Elevated Sandbox (`call-954ca77e`)
+- Created a fresh `write` call (`call-954ca77e`, `awaiting_approval -> running`, `attempt_count=1`) using:
+  `codex exec --ephemeral --sandbox workspace-write -c approval_policy="never" -c windows.sandbox="elevated" -c mcp_servers.team-knowledge.enabled=false --json -o <file> -`
+- **Result (`74.109s`, exit `0`, ledger `status="completed"`, `attempt_count=1`):**
+  - `git status --porcelain`: `M calculator.py` (`test_calculator.py` untouched, zero extra files).
+  - `git diff` fixed `sum(values) // len(values)` to raise `ValueError` on empty input and return `sum(values) / count`.
+  - Independent `python -m unittest -v test_calculator.py` passed (`Ran 2 tests in 0.000s — OK`, `unittest_rc=0`).
+  - Note: `74.109s` elapsed time empirically confirms why M2's `ask_peer` must return `call_id` asynchronously (after a short bounded wait) and let callers poll `get_call(call_id)` to avoid host MCP `tools/call` timeouts.
+
+
