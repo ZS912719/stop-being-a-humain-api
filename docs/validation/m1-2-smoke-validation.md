@@ -61,4 +61,30 @@ Tested against a minimal SQLite `calls` ledger enforcing `awaiting_approval` -> 
   - Independent `python -m unittest -v test_calculator.py` passed (`Ran 2 tests in 0.000s — OK`, `unittest_rc=0`).
   - Note: `74.109s` elapsed time empirically confirms why M2's `ask_peer` must return `call_id` asynchronously (after a short bounded wait) and let callers poll `get_call(call_id)` to avoid host MCP `tools/call` timeouts.
 
+---
+
+## 4. Timeout, Failure-Without-Retry, and Recursion-Guard Results (AC-4)
+
+Executed deterministically against the SQLite `calls` ledger (`attempt_count <= 1`):
+
+| Check | Scenario | Observed Outcome | Ledger State (`status`, `attempt_count`, `exit_code`) |
+| --- | --- | --- | --- |
+| **4A** | Timeout + tree kill (`cmd.exe /d /c` -> sleeping `python` grandchild, `timeout=2s`) | `timed_out: true`; `taskkill /PID <pid> /T /F` killed parent and grandchild (`grandchild_survived: false`) | `("timeout", 1, 1)` — zero retries |
+| **4B** | Child CLI failure (`codex exec --nonexistent-smoke-flag`, non-billable) | Exited immediately with code `2` (`unexpected argument`) | `("failed", 1, 2)` — zero retries |
+| **4C** | Recursion guard (`AK_CALL_DEPTH=1`) & config-isolation check | Bridge dispatcher refused launch before spawning child (`error_code: "recursion_blocked"`, `attempt_count: 0`). Also verified `--ignore-user-config` belongs only to `codex exec` (not top-level `codex mcp`, exit `2`) and is unsuitable on Windows because it disables `windows.sandbox="elevated"`; child isolation should rely on `AK_CALL_DEPTH=1` plus `-c mcp_servers.<name>.enabled=false`. | Blocked pre-launch (`attempt_count=0`) |
+
+---
+
+## 5. Validation Boundaries
+
+- **What M1.2 proves:**
+  - Single-hop bidirectional `read_only` CLI forwarding works end-to-end on Windows (`agy` diagnosed both fixture defects in `24.641s`; headless `agy -p` auto-denied `write_file` in `8.328s` with `denied_actions` surfaced cleanly).
+  - Human-gated `write` forwarding (`awaiting_approval` -> `running`, `attempt_count=1`) works end-to-end with `codex exec --ephemeral --sandbox workspace-write -c approval_policy="never" -c windows.sandbox="elevated"` (`74.109s`, isolated single-file fix, passing `unittest`).
+  - `AK_CALL_DEPTH=1` prevents recursion pre-launch, `taskkill /T /F` eliminates Windows orphan grandchildren on timeout, and terminal `timeout`/`failed` ledger states enforce zero automatic retries.
+- **What M1.2 does not prove:**
+  - `codex` `--sandbox read-only` file reading without `--ignore-user-config` on Windows (not re-tested in 2A; callers embedding file excerpts/diffs or verifying `windows.sandbox="elevated"` in `read-only` remain a M2 verification item).
+  - `agy` write-mode execution (`--mode accept-edits` or `--settings` allow-rules).
+  - Multi-turn unattended loops, high concurrency, or `macOS`/`Linux` execution.
+
+
 
