@@ -1,6 +1,6 @@
-"""Shared offline isolation helpers and fixtures for ak-local regression tests."""
+"""Shared offline helpers and isolation fixtures for v0.1 Peer-Bridge tests."""
 
-from dataclasses import replace
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -8,30 +8,25 @@ import sys
 
 import pytest
 
-import agent_knowledge_contracts
 import agent_knowledge_local
-from agent_knowledge_contracts.digest import sha256_hex
-from agent_knowledge_local.service import Identity, Service
-from agent_knowledge_local.store import RecordStore
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture(autouse=True, scope="session")
-def verify_in_repo_packages():
-    """Ensure tests import packages from this checkout rather than an external editable install."""
-    expected_root = (REPO_ROOT / "packages").resolve()
-    for module in (agent_knowledge_contracts, agent_knowledge_local):
-        module_path = Path(module.__file__).resolve()
-        assert expected_root in module_path.parents, (
-            f"Expected {module.__name__} to import from {expected_root}, got {module_path}"
-        )
+def verify_in_repo_package():
+    """Ensure pytest imports agent_knowledge_local from this checkout, not site-packages."""
+    expected_root = (REPO_ROOT / "agent_knowledge_local").resolve()
+    module_path = Path(agent_knowledge_local.__file__).resolve()
+    assert expected_root in module_path.parents, (
+        f"Expected agent_knowledge_local under {expected_root}, got {module_path}"
+    )
 
 
 def clean_offline_env(extra=None):
-    """Return a clean environment dictionary with GitHub tokens stripped."""
+    """Return a clean environment dict with GitHub/AK overrides stripped."""
     env = dict(os.environ)
-    for key in ("GH_TOKEN", "GITHUB_TOKEN", "AK_DATABASE_URL", "AK_AGENT_ID"):
+    for key in ("GH_TOKEN", "GITHUB_TOKEN", "AK_DATABASE_URL", "AK_PEERS_CONFIG", "AK_CALL_DEPTH"):
         env.pop(key, None)
     if extra:
         env.update(extra)
@@ -39,7 +34,7 @@ def clean_offline_env(extra=None):
 
 
 def git_run(repo_path, *args, check=True):
-    """Run a local git command inside an isolated temporary repository."""
+    """Run a local git command inside a temporary fixture repository."""
     return subprocess.run(
         ["git", "-C", str(repo_path), *args],
         capture_output=True,
@@ -56,7 +51,7 @@ def init_git_repo(repo_path, files=None):
     git_run(repo_path, "init")
     git_run(repo_path, "config", "user.email", "test@example.invalid")
     git_run(repo_path, "config", "user.name", "Local Test")
-    initial_files = files or {"README.md": "fixture\n", "src/app.py": "print('ok')\n"}
+    initial_files = files or {"README.md": "fixture\n", "app.py": "def add(a, b):\n    return a + b\n"}
     for rel_path, content in initial_files.items():
         target = repo_path / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -66,109 +61,112 @@ def init_git_repo(repo_path, files=None):
     return git_run(repo_path, "rev-parse", "HEAD").stdout.strip()
 
 
-def make_service(db_path, *, operator=False, adapter=False, agent_id=None, owner_name=None):
-    """Create an isolated Service backed by a temporary SQLite database."""
-    base_identity = Identity.local(operator=operator, adapter=adapter)
-    identity = replace(
-        base_identity,
-        name=owner_name or base_identity.name,
-        agent_id=agent_id,
+def write_stub_peer(path):
+    """Write a cross-platform Python stub script simulating agy and codex CLI behavior."""
+    script = Path(path)
+    script.write_text(
+        '''import json, os, pathlib, subprocess, sys, time
+
+argv = sys.argv[1:]
+mode = "unknown"
+prompt = ""
+out_file = None
+
+if argv and argv[0] == "exec":
+    kind = "codex"
+    if "--sandbox" in argv:
+        mode = argv[argv.index("--sandbox") + 1]
+    if "-o" in argv:
+        out_file = argv[argv.index("-o") + 1]
+    prompt = sys.stdin.read()
+else:
+    kind = "agy"
+    if "-p" in argv:
+        prompt = argv[argv.index("-p") + 1]
+    mode = "write" if "accept-edits" in argv else "read_only"
+
+cfg = json.loads(prompt) if prompt.lstrip().startswith("{") else {"action": "ok"}
+action = cfg.get("action", "ok")
+
+if action == "sleep_tree":
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    pid_file = pathlib.Path(cfg["pid_file"])
+    pid_file.write_text(str(child.pid), encoding="utf-8")
+    time.sleep(30)
+
+if action == "sleep_fast":
+    time.sleep(cfg.get("seconds", 0.4))
+
+if action == "mutate_file":
+    pathlib.Path(cfg["target"]).write_text("mutated\\n", encoding="utf-8")
+
+if action == "fail":
+    sys.stderr.write(cfg.get("stderr", "stub failure sk-secret12345678901234\\n"))
+    sys.exit(cfg.get("exit_code", 2))
+
+if action == "invalid_json":
+    sys.stdout.write("not-json-output\\n")
+    sys.exit(0)
+
+if action == "agy_non_success":
+    sys.stdout.write(json.dumps({"status": "PARTIAL", "response": "partial", "denied_actions": []}))
+    sys.exit(0)
+
+if action == "codex_empty":
+    sys.stdout.write(json.dumps({"type": "thread.started"}) + "\\n")
+    sys.exit(0)
+
+if action == "codex_jsonl_only":
+    sys.stdout.write(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "from-jsonl"}}) + "\\n")
+    sys.stdout.write(json.dumps({"type": "turn.completed"}) + "\\n")
+    sys.exit(0)
+
+depth = os.environ.get("AK_CALL_DEPTH", "")
+if kind == "codex":
+    msg = cfg.get("reply", f"codex:{mode}:depth={depth}")
+    if out_file:
+        pathlib.Path(out_file).write_text(msg, encoding="utf-8")
+    sys.stdout.write(json.dumps({"type": "turn.completed"}) + "\\n")
+else:
+    payload = {
+        "status": "SUCCESS",
+        "response": cfg.get("reply", f"agy:{mode}:depth={depth}"),
+        "denied_actions": cfg.get("denied_actions", []),
+    }
+    sys.stdout.write(json.dumps(payload) + "\\n")
+''',
+        encoding="utf-8",
+        newline="\n",
     )
-    return Service(RecordStore(str(db_path)), identity)
+    return script
 
 
-def make_document(
-    doc_id,
-    evidence_ids,
-    *,
-    body="Verified local observation.",
-    doc_type="observation",
-    access=None,
-    level="team",
-    conditions=None,
-    commit="a" * 40,
-    paths=None,
-    relations=None,
-    validity="valid",
-):
-    """Build a valid knowledge document dictionary for proposal tests."""
-    owner = Identity.local().name
-    return {
-        "id": doc_id,
-        "type": doc_type,
-        "body": body,
-        "scope": {
-            "team": "core",
-            "project": "demo",
-            "visibility": "shared",
-            "access": access or [owner],
-            "level": level,
-            "conditions": conditions or {},
-        },
-        "source": {
-            "repository": "ZS912719/stop-being-a-humain-api",
-            "branch": "main",
-            "commit": commit,
-            "paths": paths or ["src/app.py"],
-            "implementation_version": "0.2.0",
-        },
-        "evidence": list(evidence_ids),
-        "limitations": ["Offline test fixture only."],
-        "created_at": "2026-12-09T00:00:00Z",
-        "modified_at": "2026-12-09T00:00:00Z",
-        "reviewed_at": None,
-        "relations": relations or [],
-        "validity": validity,
+def write_peers_file(path, *, stub_script=None, allow_agy_direct=True, allow_codex_direct=True):
+    """Write a valid peers.json targeting the local stub or explicit commands."""
+    cmd = [sys.executable, str(stub_script)] if stub_script else [sys.executable, "-c", "pass"]
+    payload = {
+        "peers": {
+            "agy": {
+                "kind": "agy",
+                "role": "architect",
+                "description": "Local stub agy peer",
+                "command": cmd,
+                "read_only_args": ["--mode", "plan"],
+                "write_args": ["--mode", "accept-edits"],
+                "allow_direct_read_only": allow_agy_direct,
+                "default_timeout_seconds": 15,
+            },
+            "codex": {
+                "kind": "codex",
+                "role": "developer",
+                "description": "Local stub codex peer",
+                "command": cmd,
+                "disable_mcp_servers": ["ak-local"],
+                "allow_direct_read_only": allow_codex_direct,
+                "default_timeout_seconds": 15,
+            },
+        }
     }
-
-
-def make_execution_request(
-    *,
-    request_id,
-    base_commit,
-    write_mode="read_only",
-    allowed_paths=None,
-    client_kind="codex",
-    issue_number=10,
-    approval_mode="explicit_operator_grant",
-):
-    """Build a valid v1 execution-request payload targeting an isolated fixture commit."""
-    return {
-        "contract_type": "execution-request",
-        "contract_version": "1.0",
-        "request_id": request_id,
-        "task_ref": {
-            "repository": "ZS912719/stop-being-a-humain-api",
-            "issue_number": issue_number,
-            "issue_updated_at": "2026-12-09T00:00:00Z",
-            "task_digest": f"sha256:{sha256_hex(request_id.encode('utf-8'))}",
-        },
-        "accountable_github_user": "ZS912719",
-        "executor": {
-            "worker_id": "local-test-worker",
-            "device_id": "local-test-workstation",
-        },
-        "workspace_boundary": {
-            "workspace_scope": "repo-branch:test",
-            "base_commit": base_commit,
-            "allowed_paths": list(allowed_paths or ([] if write_mode == "read_only" else ["src/"])),
-            "write_mode": write_mode,
-        },
-        "permission_boundary": {
-            "role": "author",
-            "client_kind": client_kind,
-            "approval_mode": approval_mode,
-            "network_required_for_local_run": False,
-        },
-        "knowledge_ref": None,
-        "authorized_at": "2026-12-09T00:01:00Z",
-    }
-
-
-def python_stub_client(code, *, kind="codex"):
-    """Return a client configuration executing a local Python snippet without shell wrapping."""
-    return {
-        "kind": kind,
-        "command": [sys.executable, "-c", code],
-        "args": [],
-    }
+    target = Path(path)
+    target.write_text(json.dumps(payload, indent=2), encoding="utf-8", newline="\n")
+    return target
