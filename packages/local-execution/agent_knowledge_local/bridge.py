@@ -1,5 +1,6 @@
 """Core Peer-Bridge orchestrator combining peer policies, SQLite ledger, and runner."""
 
+import inspect
 from pathlib import Path
 import threading
 import time
@@ -14,10 +15,11 @@ class PeerBridge:
 
     def __init__(self, ledger, peers, *, runner=execute_peer):
         self.ledger = ledger
-        self.peers = dict(peers)
+        self.peers = {peer.peer_id: peer for peer in peers.values()}
         self.runner = runner
         self._lock = threading.Lock()
         self._workers = {}
+        self._cancel_event = threading.Event()
 
     def list_peers(self):
         return {"peers": [peer.public_summary() for peer in self.peers.values()]}
@@ -103,41 +105,61 @@ class PeerBridge:
                 self._workers.pop(call_id, None)
             done.set()
 
+    def _invoke_runner(self, peer, *, mode, prompt, cwd, timeout_seconds):
+        kwargs = {
+            "mode": mode,
+            "prompt": prompt,
+            "cwd": cwd,
+            "timeout_seconds": timeout_seconds,
+        }
+        if "cancel_event" in inspect.signature(self.runner).parameters:
+            kwargs["cancel_event"] = self._cancel_event
+        return self.runner(peer, **kwargs)
+
     def _execute_and_finalize(self, call_id, peer, mode, prompt, cwd, timeout_seconds):
+        status = "uncertain"
+        exit_code = None
+        output = None
+        error = None
+        denied_actions = []
+        interrupted = None
         try:
-            result = self.runner(
+            result = self._invoke_runner(
                 peer,
                 mode=mode,
                 prompt=prompt,
                 cwd=cwd,
                 timeout_seconds=timeout_seconds,
             )
-            status = result["status"]
-            exit_code = result.get("exit_code")
-            output = redact(result.get("output") or "") if result.get("output") is not None else None
-            error = redact(result.get("error") or "") if result.get("error") else None
-            denied_actions = result.get("denied_actions") or []
+            if not isinstance(result, dict) or result.get("status") not in {"completed", "failed", "timeout", "uncertain"}:
+                status = "uncertain"
+                error = "Runner returned invalid or incomplete result payload"
+            else:
+                status = result["status"]
+                exit_code = result.get("exit_code")
+                output = redact(result.get("output") or "") if result.get("output") is not None else None
+                error = redact(result.get("error") or "") if result.get("error") else None
+                denied_actions = result.get("denied_actions") or []
         except ProcessNotStarted as error_exc:
             status = "failed"
-            exit_code = None
-            output = None
             error = redact(str(error_exc))
-            denied_actions = []
         except BaseException as error_exc:
             status = "uncertain"
-            exit_code = None
-            output = None
             error = redact(f"{type(error_exc).__name__}: {error_exc}")
-            denied_actions = []
-        self.ledger.finish_call(
-            call_id,
-            status=status,
-            exit_code=exit_code,
-            output=output,
-            error=error,
-            denied_actions=denied_actions,
-            finished_at=time.time(),
-        )
+            if isinstance(error_exc, (KeyboardInterrupt, SystemExit)):
+                interrupted = error_exc
+        finally:
+            self.ledger.finish_call(
+                call_id,
+                status=status,
+                exit_code=exit_code,
+                output=output,
+                error=error,
+                denied_actions=denied_actions,
+                finished_at=time.time(),
+            )
+        if interrupted is not None:
+            raise interrupted
 
     def get_call(self, call_id):
         return self.ledger.get_call(call_id)
@@ -179,3 +201,8 @@ class PeerBridge:
             remaining = max(0.0, deadline - time.monotonic())
             worker.join(timeout=remaining)
         return not any(worker.is_alive() for worker in workers)
+
+    def shutdown(self, *, cancel=False, timeout=5.0):
+        if cancel:
+            self._cancel_event.set()
+        return self.wait_idle(timeout=timeout)
