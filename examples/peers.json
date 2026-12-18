@@ -1,0 +1,25 @@
+{
+  "peers": {
+    "agy": {
+      "kind": "agy",
+      "role": "architect",
+      "description": "Antigravity CLI peer for architecture review, planning, and cross-checking.",
+      "command": ["agy"],
+      "read_only_args": ["--mode", "plan"],
+      "write_args": ["--mode", "accept-edits"],
+      "allow_direct_read_only": true,
+      "default_timeout_seconds": 120
+    },
+    "codex": {
+      "kind": "codex",
+      "role": "developer",
+      "description": "Codex CLI peer for code review and operator-approved workspace edits.",
+      "command": ["codex"],
+      "read_only_args": [],
+      "write_args": [],
+      "disable_mcp_servers": ["ak-local"],
+      "allow_direct_read_only": true,
+      "default_timeout_seconds": 180
+    }
+  }
+}
