@@ -38,7 +38,7 @@ def git_run(repo_path, *args, check=True):
     return subprocess.run(
         ["git", "-C", str(repo_path), *args],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=check,
         timeout=15,
     )
@@ -88,11 +88,13 @@ else:
 cfg = json.loads(prompt) if prompt.lstrip().startswith("{") else {"action": "ok"}
 action = cfg.get("action", "ok")
 
-if action == "sleep_tree":
+if action in {"sleep_tree", "child_outlives_parent"}:
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     pid_file = pathlib.Path(cfg["pid_file"])
     pid_file.write_text(str(child.pid), encoding="utf-8")
-    time.sleep(30)
+    if action == "sleep_tree":
+        time.sleep(30)
+    sys.exit(0)
 
 if action == "sleep_fast":
     time.sleep(cfg.get("seconds", 0.4))

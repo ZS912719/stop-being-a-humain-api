@@ -38,7 +38,7 @@ ak-local --peers examples/peers.json peers
 ```
 
 > [!NOTE]
-> On Windows, configure MCP hosts to invoke your real Python executable (`python -m agent_knowledge_local ...`) directly instead of `.cmd`/`.bat`/`.ps1` wrappers so stdio pipes and `taskkill /T /F` process-tree cleanup work reliably.
+> On Windows, configure MCP hosts to invoke your real Python executable (`python -m agent_knowledge_local ...`) directly for reliable stdio. The bridge requires permission to place the peer in a Windows Job Object and refuses to launch the peer if it cannot do so.
 
 ## How to Run
 
@@ -112,7 +112,7 @@ flowchart LR
     MCP -->|AK_CALL_DEPTH=0 check| Ledger[("SQLite WAL calls Ledger (schema_version=1, attempt_count<=1)")]
     MCP -->|read_only direct dispatch| Runner["Subprocess Runner (shell=False, AK_CALL_DEPTH=1)"]
     Op -->|CAS awaiting_approval -> running| Runner
-    Runner -->|Windows taskkill /T /F or POSIX killpg| Child["Single-Hop Child CLI (agy / codex)"]
+    Runner -->|Windows Job Object or POSIX process group| Child["Single-Hop Child CLI (agy / codex)"]
     Child -->|read_only Git audit & output redaction| Ledger
 ```
 
@@ -123,7 +123,7 @@ flowchart LR
 
 - **Python 3.12+ standard library + SQLite WAL (`PRAGMA busy_timeout=5000`)**: Zero runtime dependencies, fast offline setup, and atomic compare-and-swap transitions (`awaiting_approval -> running`) enforcing at most one execution attempt (`attempt_count <= 1`).
 - **Newline-delimited stdio MCP (`2025-06-18`) with 3 tools (`list_peers`, `ask_peer`, `get_call`)**: Enforces strict `-32700`/`-32600` JSON-RPC framing while keeping approval/rejection exclusively on the out-of-band `ak-local` operator CLI. Bounded `wait_seconds` (max `30s`) + `get_call` polling prevents host MCP `tools/call` timeouts observed during live M1 runs (`24.641s`–`74.109s`).
-- **Single-hop cold-start CLI forwarding (`agy` & `codex` only) via `subprocess(..., shell=False)`**: Empirical M1 probes showed native Windows `.exe` binaries avoid `.cmd` shim pitfalls, `taskkill /PID <pid> /T /F` is required to prevent orphan grandchildren on Windows timeouts, and keeping Codex user config without `--ignore-user-config` preserves `[windows] sandbox = "elevated"`. See [M1.1 CLI baseline](docs/validation/m1-1-cli-baseline.md), [M1.2 smoke validation](docs/validation/m1-2-smoke-validation.md), and [M1.3 v0.1 frozen contract](docs/validation/m1-3-v01-contract-and-pruning.md).
+- **Single-hop cold-start CLI forwarding (`agy` & `codex` only) via `subprocess(..., shell=False)`**: Windows launches the peer inside a Job Object. On POSIX, the runner starts a new process group. Both mechanisms allow timeout and shutdown cleanup after the immediate peer exits. Keeping Codex user config without `--ignore-user-config` preserves `[windows] sandbox = "elevated"`. See [M1.1 CLI baseline](docs/validation/m1-1-cli-baseline.md), [M1.2 smoke validation](docs/validation/m1-2-smoke-validation.md), and [M1.3 v0.1 frozen contract](docs/validation/m1-3-v01-contract-and-pruning.md).
 
 ## Testing & Validation Boundaries
 

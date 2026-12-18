@@ -66,30 +66,77 @@ def build_child_env(peer):
     return env
 
 
-def kill_process_tree(proc):
-    """Terminate child process and all spawned descendants cleanly across Windows and POSIX."""
-    if proc.poll() is not None:
-        return
-    if os.name == "nt":
+def _communicate_peer(argv, stdin_bytes, cwd, env, timeout_seconds, cancel_event, start_error):
+    job = None
+    process = None
+    attached = False
+    completed = False
+    reason = None
+    stdout = stderr = b""
+    try:
         try:
-            subprocess.run(
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                capture_output=True,
-                timeout=15,
-                shell=False,
+            if os.name == "nt":
+                from ._windows_job import WindowsPeerJob
+
+                job = WindowsPeerJob()
+                command = job.launcher(argv, start_error)
+                pending = b"G" + (stdin_bytes or b"")
+                options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+            else:
+                command, pending = argv, stdin_bytes
+                options = {"start_new_session": True}
+            process = subprocess.Popen(
+                command,
+                cwd=cwd,
+                stdin=subprocess.PIPE if pending is not None else subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+                **options,
             )
-        except (OSError, subprocess.SubprocessError):
-            pass
-    else:
+            if job is not None:
+                job.attach(process.pid)
+                attached = True
+        except OSError as error:
+            raise ProcessNotStarted(f"Failed to start peer executable '{argv[0]}': {error}") from error
+
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            remaining = deadline - time.monotonic()
+            if cancel_event is not None and cancel_event.is_set():
+                reason = "canceled"
+                break
+            if remaining <= 0:
+                reason = "timeout"
+                break
+            try:
+                stdout, stderr = process.communicate(input=pending, timeout=min(0.2, remaining))
+                completed = True
+                break
+            except subprocess.TimeoutExpired:
+                pending = None
+    finally:
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
-    if proc.poll() is None:
-        try:
-            proc.kill()
-        except OSError:
-            pass
+            if attached:
+                job.terminate()
+            elif process is not None and not completed:
+                if job is not None:
+                    process.kill()
+                else:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+            if process is not None and not completed:
+                stdout, stderr = process.communicate(timeout=5)
+        finally:
+            if job is not None:
+                job.close()
+    if start_error.is_file():
+        raise ProcessNotStarted(
+            f"Failed to start peer executable '{argv[0]}': {start_error.read_text(encoding='utf-8')}"
+        )
+    return reason, process.returncode, stdout, stderr
 
 
 def _git_capture(cwd, *args):
@@ -104,28 +151,32 @@ def _git_capture(cwd, *args):
 def _snapshot_git_state(cwd):
     """Snapshot Git HEAD, status, and diff digest when cwd is inside a Git worktree."""
     try:
-        inside = _git_capture(cwd, "rev-parse", "--is-inside-work-tree")
+        root_result = _git_capture(cwd, "rev-parse", "--show-toplevel")
     except (OSError, subprocess.SubprocessError):
         return None
-    if inside.returncode != 0 or inside.stdout.strip().lower() != b"true":
+    if root_result.returncode != 0:
         return None
-    head_res = _git_capture(cwd, "rev-parse", "HEAD")
+    root = Path(os.fsdecode(root_result.stdout.rstrip(b"\r\n")))
+    head_res = _git_capture(root, "rev-parse", "HEAD")
     head = head_res.stdout.decode("utf-8", errors="replace").strip() if head_res.returncode == 0 else ""
-    status_res = _git_capture(cwd, "status", "--porcelain=v1")
+    status_res = _git_capture(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
     if status_res.returncode != 0:
         raise KnowledgeError("Unable to inspect Git working tree status")
-    status_lines = tuple(status_res.stdout.decode("utf-8", errors="replace").splitlines())
-    diff_res = _git_capture(cwd, "diff", "HEAD", "--binary") if head else _git_capture(cwd, "diff", "--binary")
+    status_lines = tuple(os.fsdecode(entry) for entry in status_res.stdout.split(b"\0") if entry)
+    diff_res = _git_capture(root, "diff", "HEAD", "--binary") if head else _git_capture(root, "diff", "--binary")
     if diff_res.returncode != 0:
         raise KnowledgeError("Unable to inspect Git working tree diff")
     diff_digest = hashlib.sha256(diff_res.stdout).hexdigest()
     untracked = {}
     for line in status_lines:
         if line.startswith("?? "):
-            rel = line[3:].strip()
-            candidate = Path(cwd) / rel
-            if candidate.is_file():
-                untracked[rel] = hashlib.sha256(candidate.read_bytes()).hexdigest()
+            rel = line[3:]
+            candidate = root / rel
+            if candidate.is_symlink():
+                untracked[rel] = ("link", os.readlink(candidate))
+            elif candidate.is_file():
+                with candidate.open("rb") as stream:
+                    untracked[rel] = ("file", hashlib.file_digest(stream, "sha256").hexdigest())
     return {
         "head": head,
         "status": status_lines,
@@ -193,6 +244,8 @@ def _parse_agy_output(stdout_text):
 
 def execute_peer(peer, *, mode, prompt, cwd, timeout_seconds, cancel_event=None):
     """Execute one single-hop child CLI run with process-tree cleanup and read-only audit."""
+    if cancel_event is not None and cancel_event.is_set():
+        return {"status": "uncertain", "error": "Peer call interrupted during bridge shutdown"}
     env = build_child_env(peer)
     before_git = _snapshot_git_state(cwd) if mode == "read_only" else None
 
@@ -200,60 +253,9 @@ def execute_peer(peer, *, mode, prompt, cwd, timeout_seconds, cancel_event=None)
         out_file = Path(tmp_dir) / "codex_last.txt"
         argv, stdin_text = build_invocation(peer, mode, prompt, timeout_seconds, output_file=out_file)
         stdin_bytes = stdin_text.encode("utf-8") if stdin_text is not None else None
-        popen_kwargs = {
-            "cwd": cwd,
-            "stdin": subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
-            "stdout": subprocess.PIPE,
-            "stderr": subprocess.PIPE,
-            "env": env,
-            "shell": False,
-        }
-        if os.name == "nt":
-            popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-        else:
-            popen_kwargs["start_new_session"] = True
-        try:
-            proc = subprocess.Popen(argv, **popen_kwargs)
-        except OSError as error:
-            raise ProcessNotStarted(f"Failed to start {peer.kind} executable '{argv[0]}': {error}") from error
-
-        reason = None
-        raw_out = b""
-        raw_err = b""
-        deadline = time.monotonic() + timeout_seconds
-        pending = stdin_bytes
-        try:
-            while True:
-                remaining = deadline - time.monotonic()
-                if cancel_event is not None and cancel_event.is_set():
-                    reason = "canceled"
-                    break
-                if remaining <= 0:
-                    reason = "timeout"
-                    break
-                try:
-                    raw_out, raw_err = proc.communicate(input=pending, timeout=min(0.2, remaining))
-                    break
-                except subprocess.TimeoutExpired:
-                    pending = None
-                    if cancel_event is not None and cancel_event.is_set():
-                        reason = "canceled"
-                        break
-                    if time.monotonic() >= deadline:
-                        reason = "timeout"
-                        break
-        finally:
-            if proc.poll() is None:
-                kill_process_tree(proc)
-                try:
-                    tail_out, tail_err = proc.communicate(timeout=5)
-                    raw_out = raw_out or tail_out
-                    raw_err = raw_err or tail_err
-                except (OSError, subprocess.SubprocessError):
-                    try:
-                        proc.wait(timeout=2)
-                    except (OSError, subprocess.SubprocessError):
-                        pass
+        reason, exit_code, raw_out, raw_err = _communicate_peer(
+            argv, stdin_bytes, cwd, env, timeout_seconds, cancel_event, Path(tmp_dir) / "start_error.txt"
+        )
 
         stdout_text = raw_out.decode("utf-8", errors="replace")
         stderr_text = raw_err.decode("utf-8", errors="replace")
@@ -276,7 +278,7 @@ def execute_peer(peer, *, mode, prompt, cwd, timeout_seconds, cancel_event=None)
                 err_msg = f"{err_msg}; {dirty_note}"
             return {
                 "status": "timeout",
-                "exit_code": proc.returncode,
+                "exit_code": exit_code,
                 "output": redact(stdout_text.strip()),
                 "error": redact(err_msg),
                 "denied_actions": [],
@@ -285,7 +287,7 @@ def execute_peer(peer, *, mode, prompt, cwd, timeout_seconds, cancel_event=None)
         if reason == "canceled":
             return {
                 "status": "uncertain",
-                "exit_code": proc.returncode,
+                "exit_code": exit_code,
                 "output": redact(stdout_text.strip()),
                 "error": redact(dirty_note or "Peer call interrupted during bridge shutdown"),
                 "denied_actions": [],
@@ -295,13 +297,13 @@ def execute_peer(peer, *, mode, prompt, cwd, timeout_seconds, cancel_event=None)
             parsed = _parse_agy_output(stdout_text)
             denied_actions = parsed["denied_actions"] if parsed else []
             output_text = parsed["response"] if parsed else stdout_text.strip()
-            if proc.returncode != 0:
-                err_msg = stderr_text.strip() or f"agy exited with code {proc.returncode}"
+            if exit_code != 0:
+                err_msg = stderr_text.strip() or f"agy exited with code {exit_code}"
                 if dirty_note:
                     err_msg = f"{dirty_note}; {err_msg}"
                 return {
                     "status": "failed",
-                    "exit_code": proc.returncode,
+                    "exit_code": exit_code,
                     "output": redact(output_text),
                     "error": redact(err_msg),
                     "denied_actions": denied_actions,
@@ -309,7 +311,7 @@ def execute_peer(peer, *, mode, prompt, cwd, timeout_seconds, cancel_event=None)
             if dirty_note:
                 return {
                     "status": "failed",
-                    "exit_code": proc.returncode,
+                    "exit_code": exit_code,
                     "output": redact(output_text),
                     "error": redact(dirty_note),
                     "denied_actions": denied_actions,
@@ -317,7 +319,7 @@ def execute_peer(peer, *, mode, prompt, cwd, timeout_seconds, cancel_event=None)
             if git_audit_error:
                 return {
                     "status": "uncertain",
-                    "exit_code": proc.returncode,
+                    "exit_code": exit_code,
                     "output": redact(output_text),
                     "error": redact(git_audit_error),
                     "denied_actions": denied_actions,
@@ -325,7 +327,7 @@ def execute_peer(peer, *, mode, prompt, cwd, timeout_seconds, cancel_event=None)
             if parsed is None:
                 return {
                     "status": "uncertain",
-                    "exit_code": proc.returncode,
+                    "exit_code": exit_code,
                     "output": redact(stdout_text.strip()),
                     "error": "agy exited 0 with invalid or non-JSON output",
                     "denied_actions": [],
@@ -334,27 +336,27 @@ def execute_peer(peer, *, mode, prompt, cwd, timeout_seconds, cancel_event=None)
             if agy_status is not None and str(agy_status).upper() not in {"SUCCESS", "OK"}:
                 return {
                     "status": "uncertain",
-                    "exit_code": proc.returncode,
+                    "exit_code": exit_code,
                     "output": redact(output_text),
                     "error": redact(f"agy exited 0 with non-success status: {agy_status}"),
                     "denied_actions": denied_actions,
                 }
             return {
                 "status": "completed",
-                "exit_code": proc.returncode,
+                "exit_code": exit_code,
                 "output": redact(output_text),
                 "error": None,
                 "denied_actions": denied_actions,
             }
 
         output_text, codex_complete = _extract_codex_output(stdout_text, out_file)
-        if proc.returncode != 0:
-            err_msg = stderr_text.strip() or f"codex exited with code {proc.returncode}"
+        if exit_code != 0:
+            err_msg = stderr_text.strip() or f"codex exited with code {exit_code}"
             if dirty_note:
                 err_msg = f"{dirty_note}; {err_msg}"
             return {
                 "status": "failed",
-                "exit_code": proc.returncode,
+                "exit_code": exit_code,
                 "output": redact(output_text),
                 "error": redact(err_msg),
                 "denied_actions": [],
@@ -362,7 +364,7 @@ def execute_peer(peer, *, mode, prompt, cwd, timeout_seconds, cancel_event=None)
         if dirty_note:
             return {
                 "status": "failed",
-                "exit_code": proc.returncode,
+                "exit_code": exit_code,
                 "output": redact(output_text),
                 "error": redact(dirty_note),
                 "denied_actions": [],
@@ -370,7 +372,7 @@ def execute_peer(peer, *, mode, prompt, cwd, timeout_seconds, cancel_event=None)
         if git_audit_error:
             return {
                 "status": "uncertain",
-                "exit_code": proc.returncode,
+                "exit_code": exit_code,
                 "output": redact(output_text),
                 "error": redact(git_audit_error),
                 "denied_actions": [],
@@ -378,14 +380,14 @@ def execute_peer(peer, *, mode, prompt, cwd, timeout_seconds, cancel_event=None)
         if not codex_complete:
             return {
                 "status": "uncertain",
-                "exit_code": proc.returncode,
+                "exit_code": exit_code,
                 "output": redact(output_text),
                 "error": "codex exited 0 without completed message or output file",
                 "denied_actions": [],
             }
         return {
             "status": "completed",
-            "exit_code": proc.returncode,
+            "exit_code": exit_code,
             "output": redact(output_text),
             "error": None,
             "denied_actions": [],

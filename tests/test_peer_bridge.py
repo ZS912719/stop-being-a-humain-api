@@ -305,6 +305,49 @@ def test_timeout_kills_process_tree_and_uncertain_failures_never_retry(tmp_path)
         bridge.shutdown(cancel=True, timeout=5.0)
 
 
+def test_timeout_kills_descendant_after_peer_exits(tmp_path):
+    stub = write_stub_peer(tmp_path / "stub.py")
+    peers = load_peers(write_peers_file(tmp_path / "peers.json", stub_script=stub))
+    bridge = PeerBridge(CallLedger(tmp_path / "ledger.sqlite"), peers)
+    pid_file = tmp_path / "descendant.pid"
+
+    record = bridge.ask_peer(
+        peer_id="agy",
+        mode="read_only",
+        prompt=json.dumps({"action": "child_outlives_parent", "pid_file": str(pid_file)}),
+        cwd=str(tmp_path),
+        timeout_seconds=2,
+    )
+
+    assert record["status"] == "timeout", record
+    pid = int(pid_file.read_text(encoding="utf-8"))
+    deadline = time.monotonic() + 3
+    while _pid_alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _pid_alive(pid)
+
+
+def test_read_only_audits_untracked_files_from_subdirectory(tmp_path):
+    repo = tmp_path / "repo"
+    init_git_repo(repo, {"src/app.py": "pass\n"})
+    target = repo / "untracked" / "caf\u00e9 notes.txt"
+    target.parent.mkdir()
+    target.write_text("before\n", encoding="utf-8")
+    stub = write_stub_peer(tmp_path / "stub.py")
+    peers = load_peers(write_peers_file(tmp_path / "peers.json", stub_script=stub))
+    bridge = PeerBridge(CallLedger(tmp_path / "ledger.sqlite"), peers)
+
+    record = bridge.ask_peer(
+        peer_id="agy",
+        mode="read_only",
+        prompt=json.dumps({"action": "mutate_file", "target": str(target)}),
+        cwd=str(repo / "src"),
+    )
+
+    assert record["status"] == "failed", record
+    assert "read_only boundary violated" in record["error"]
+
+
 def test_ledger_schema_and_static_package_boundaries(tmp_path):
     db_path = tmp_path / "schema.sqlite"
     CallLedger(db_path)
