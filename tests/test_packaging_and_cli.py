@@ -7,7 +7,49 @@ from pathlib import Path
 import subprocess
 import sys
 
+from agent_knowledge_local import CallLedger
 from conftest import REPO_ROOT, clean_offline_env, write_peers_file, write_stub_peer
+
+
+def test_mcp_eof_finalizes_running_call(tmp_path):
+    stub = write_stub_peer(tmp_path / "stub.py")
+    peers_file = write_peers_file(tmp_path / "peers.json", stub_script=stub)
+    db_file = tmp_path / "cli.sqlite"
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "ask_peer",
+                "arguments": {
+                    "peer_id": "agy",
+                    "mode": "read_only",
+                    "prompt": json.dumps({"action": "sleep_fast", "seconds": 30}),
+                    "wait_seconds": 0,
+                },
+            },
+        },
+    ]
+    result = subprocess.run(
+        [sys.executable, "-m", "agent_knowledge_local", "--state", str(db_file), "--peers", str(peers_file), "mcp"],
+        cwd=tmp_path,
+        input="".join(json.dumps(request) + "\n" for request in requests),
+        capture_output=True,
+        encoding="utf-8",
+        env=clean_offline_env({"PYTHONPATH": str(REPO_ROOT)}),
+        timeout=15,
+        check=True,
+    )
+    response = json.loads(result.stdout.splitlines()[1])
+    queued = json.loads(response["result"]["content"][0]["text"])
+    assert queued["status"] == "running"
+    record = CallLedger(db_file).get_call(queued["call_id"])
+    assert record["status"] == "uncertain", record
+    assert record["attempt_count"] == 1
+    assert "bridge shutdown" in record["error"]
 
 
 def _mcp_handshake_cmd(argv, *, cwd, env):
@@ -55,7 +97,7 @@ def test_source_cli_smoke_offline(tmp_path):
         [sys.executable, "-m", "agent_knowledge_local", "--help"],
         cwd=str(tmp_path),
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         env=env,
         timeout=15,
     )
@@ -66,7 +108,7 @@ def test_source_cli_smoke_offline(tmp_path):
         [sys.executable, "-m", "agent_knowledge_local", "--peers", str(peers_file), "peers"],
         cwd=str(tmp_path),
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         env=env,
         timeout=15,
     )
@@ -77,7 +119,7 @@ def test_source_cli_smoke_offline(tmp_path):
         [sys.executable, "-m", "agent_knowledge_local", "--state", str(db_file), "calls"],
         cwd=str(tmp_path),
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         env=env,
         timeout=15,
     )
@@ -107,7 +149,7 @@ def test_source_cli_smoke_offline(tmp_path):
         cwd=str(tmp_path),
         input=mcp_payload,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         env=env,
         timeout=20,
     )
@@ -118,7 +160,7 @@ def test_source_cli_smoke_offline(tmp_path):
         [sys.executable, "-m", "agent_knowledge_local", "--state", str(db_file), "reject", queued_id, "--reason", "Declined"],
         cwd=str(tmp_path),
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         env=env,
         timeout=15,
     )
@@ -131,7 +173,7 @@ def test_source_cli_smoke_offline(tmp_path):
         cwd=str(tmp_path),
         input=mcp_payload,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         env=env,
         timeout=20,
     )
@@ -142,7 +184,7 @@ def test_source_cli_smoke_offline(tmp_path):
         [sys.executable, "-m", "agent_knowledge_local", "--state", str(db_file), "calls", "--status", "awaiting_approval"],
         cwd=str(tmp_path),
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         env=env,
         timeout=15,
     )
@@ -153,7 +195,7 @@ def test_source_cli_smoke_offline(tmp_path):
         [sys.executable, "-m", "agent_knowledge_local", "--state", str(db_file), "--peers", str(peers_file), "approve", queued_id2],
         cwd=str(tmp_path),
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         env=env,
         timeout=20,
     )
@@ -166,7 +208,7 @@ def test_source_cli_smoke_offline(tmp_path):
         [sys.executable, "-m", "agent_knowledge_local", "--state", str(db_file), "mcp"],
         cwd=str(tmp_path),
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         env=env,
         timeout=15,
     )

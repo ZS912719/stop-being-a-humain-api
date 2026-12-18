@@ -77,7 +77,10 @@ def main(argv=None):
             peers = _resolve_peers(args.peers)
             ledger = CallLedger(_resolve_state(args.state))
             bridge = PeerBridge(ledger, peers)
-            serve_bridge(bridge)
+            try:
+                serve_bridge(bridge)
+            finally:
+                bridge.shutdown(cancel=True, timeout=None)
             return 0
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0

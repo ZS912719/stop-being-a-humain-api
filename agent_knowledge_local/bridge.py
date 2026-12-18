@@ -196,9 +196,9 @@ class PeerBridge:
     def wait_idle(self, timeout=10.0):
         with self._lock:
             workers = list(self._workers.values())
-        deadline = time.monotonic() + timeout
+        deadline = None if timeout is None else time.monotonic() + timeout
         for worker in workers:
-            remaining = max(0.0, deadline - time.monotonic())
+            remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
             worker.join(timeout=remaining)
         return not any(worker.is_alive() for worker in workers)
 
